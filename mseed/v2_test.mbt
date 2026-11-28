@@ -236,3 +236,16 @@ test "fragmented historic record waits for the later of two plausible blockette 
     record_error(() => @mseed.parse(malformed)) is Some(@mseed.BadHeader(_)),
   )
 }
+
+///|
+test "a positive compressed frame count requires a legacy data section" {
+  let header_only = with_byte(with_byte(legacy_fixture(), 31, 0), 45, 0)
+  for encoding in [10, 11, 19] {
+    let no_section = with_byte(header_only, 72, encoding.to_byte())
+    @test.assert_eq(@mseed.parse(no_section).payload, b"")
+    let contradicts = with_byte(no_section, 67, 1)
+    assert_true(
+      record_error(() => @mseed.parse(contradicts)) is Some(@mseed.BadLength(_)),
+    )
+  }
+}

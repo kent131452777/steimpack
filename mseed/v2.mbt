@@ -238,6 +238,9 @@ fn legacy_payload(
     guard samples == 0 else {
       raise BadLength("nonzero sample count without a payload")
     }
+    if layout.frames > 0 && layout.encoding is (10 | 11 | 19) {
+      raise BadLength("compressed frames declared without a data section")
+    }
     return b""
   }
   let available = data.length() - layout.data_at
