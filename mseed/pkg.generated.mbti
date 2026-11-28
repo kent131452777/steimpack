@@ -46,6 +46,7 @@ pub(all) struct Record {
   little_endian : Bool
   payload : Bytes
   byte_length : Int32
+  unmapped_blockettes : Array[Int32]
 }
 
 // Type aliases

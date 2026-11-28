@@ -6,5 +6,7 @@ import {
 
 import {
   "moonbitlang/core/encoding/hex",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
   "moonbitlang/core/test",
 } for "test"

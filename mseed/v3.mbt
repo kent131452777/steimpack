@@ -117,6 +117,7 @@ fn parse_v3(data : Bytes) -> Record raise RecordError {
     little_endian: encoding != 10 && encoding != 11 && encoding != 19,
     payload: data[extra_end:].to_owned(),
     byte_length: data.length(),
+    unmapped_blockettes: [],
   }
 }
 

@@ -27,6 +27,8 @@ pub(all) struct Record {
   little_endian : Bool
   payload : Bytes
   byte_length : Int32
+  /// Optional miniSEED 2 blockettes whose bodies are not represented in Header.
+  unmapped_blockettes : Array[Int32]
 }
 
 ///|
@@ -85,8 +87,8 @@ pub fn record_length(prefix : Bytes) -> Int32? raise RecordError {
   if prefix.is_empty() {
     return None
   }
-  guard prefix[0] == b'M' else {
-    raise BadHeader("unrecognized record signature")
+  if prefix[0] != b'M' {
+    return scan_v2(prefix, framing_only=true).map(layout => layout.size)
   }
   if prefix.length() >= 2 && prefix[1] != b'S' {
     raise BadHeader("invalid miniSEED 3 signature")
@@ -104,6 +106,9 @@ pub fn record_length(prefix : Bytes) -> Int32? raise RecordError {
 ///|
 /// Parses exactly one record. A miniSEED 3 record must pass its CRC-32C check.
 pub fn parse(data : Bytes) -> Record raise RecordError {
+  if !data.is_empty() && data[0] != b'M' {
+    return parse_v2(data)
+  }
   guard record_length(data) is Some(length) else {
     raise BadLength("incomplete miniSEED record header")
   }
