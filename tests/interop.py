@@ -7,8 +7,11 @@ from pathlib import Path
 import subprocess
 
 import numpy as np
+import crc32c
 from pymseed import MS3Record
+from pymseed.exceptions import MiniSEEDError
 import simplemseed as sm
+from simplemseed.mseed3 import Miniseed3Exception
 
 from reference_data import FILES, acquire
 
@@ -38,6 +41,36 @@ def simple_samples(data):
 def both_read(data, expected):
     np.testing.assert_array_equal(lib_samples(data), expected)
     np.testing.assert_array_equal(simple_samples(data), expected)
+
+
+def check_corruption(binary, original):
+    def rejected(command, wire, diagnostic):
+        result = subprocess.run(["node", binary, command], input=wire, capture_output=True)
+        assert result.returncode != 0 and not result.stdout, command
+        assert diagnostic in result.stderr.decode().lower(), result.stderr
+
+    damaged = bytearray(original)
+    damaged[-1] ^= 1
+    rejected("inspect", damaged, "crc")
+    for reader, error in [(lib_samples, MiniSEEDError), (simple_samples, Miniseed3Exception)]:
+        try:
+            reader(damaged)
+        except error as failure:
+            assert "crc" in str(failure).lower()
+        else:
+            raise AssertionError("reference reader accepted a broken checksum")
+
+    # A valid container CRC cannot detect a producer supplying the wrong Xn.
+    valid_crc = bytearray(original)
+    payload_at = 40 + valid_crc[33] + int.from_bytes(valid_crc[34:36], "little")
+    valid_crc[payload_at + 11] ^= 1
+    valid_crc[28:32] = bytes(4)
+    valid_crc[28:32] = crc32c.crc32c(valid_crc).to_bytes(4, "little")
+    assert len(inspect(binary, valid_crc)) == 1
+    rejected("decode", valid_crc, "reverse integration constant")
+    rejected("repack", valid_crc, "reverse integration constant")
+    rejected("decode", original[:-1], "truncated")
+    return ["CRC-32C", "Xn with recomputed CRC", "truncated record"]
 
 
 def inspect(binary, data):
@@ -128,6 +161,7 @@ def run(binary, cache):
         both_read(wire, wave)
         results[f"station-{encoding}"] = {"records": len(after), "samples": len(wave)}
     results["external-writers"] = external_writers(binary, wave)
+    results["corruption"] = check_corruption(binary, (cache / "s2.mseed3").read_bytes())
     return results
 
 
