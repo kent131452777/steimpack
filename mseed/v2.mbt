@@ -113,7 +113,9 @@ fn scan_v2(
   match (first, other) {
     (_, Ok(Some(layout))) => Some(layout)
     (Err(e), Err(_)) => raise e
-    (Err(e), _) if big != little => raise e
+    // Only parse() promises that the supplied bytes are a whole record. A
+    // streaming prefix may simply end before the other chain's first blockette.
+    (Err(e), _) if !framing_only => raise e
     _ => None
   }
 }
