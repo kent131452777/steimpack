@@ -191,3 +191,16 @@ test "blockette evidence resolves historic years whose byte swap looks contempor
   )
   @test.assert_eq(@mseed.parse(Bytes::from_array(bytes)).header.year, 1800)
 }
+
+///|
+test "unknown legacy sample counts preserve the whole declared data section" {
+  let zero_count = with_byte(legacy_fixture(), 31, 0)
+  for code in [0, 1, 2, 3, 4, 5, 10, 11, 19, 100] {
+    let bytes = with_byte(zero_count, 72, code.to_byte())
+    let record = @mseed.parse(bytes)
+    @test.assert_eq(record.sample_count, 0)
+    @test.assert_eq(record.payload, bytes[80:].to_owned())
+    let header_only = @mseed.parse(with_byte(bytes, 45, 0))
+    @test.assert_eq(header_only.payload, b"")
+  }
+}

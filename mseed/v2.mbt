@@ -261,7 +261,10 @@ fn legacy_payload(
   guard length <= available else {
     raise BadLength("declared samples or frames exceed the payload")
   }
-  data[layout.data_at:layout.data_at + length].to_owned()
+  // With zero samples, a nonzero data offset can still describe opaque data
+  // or an unknown sample count. There is no safe boundary for removing padding.
+  let end = if samples == 0 { data.length() } else { layout.data_at + length }
+  data[layout.data_at:end].to_owned()
 }
 
 ///|
