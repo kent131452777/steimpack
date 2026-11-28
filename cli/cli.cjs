@@ -5,8 +5,7 @@ const { createReadStream } = require('node:fs');
 const fs = require('node:fs/promises');
 const { endianness } = require('node:os');
 const path = require('node:path');
-const { Readable } = require('node:stream');
-const { finished, pipeline } = require('node:stream/promises');
+const { finished } = require('node:stream/promises');
 const { parseArgs } = require('node:util');
 
 const RECORD_LIMIT = 16 * 1024 * 1024;
@@ -193,7 +192,10 @@ function* packSamples(samples, options, core, base, total, holdTail, metadata) {
     const bytes = core.pack(samples, i, options.frames, options.encoding, header);
     const n = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(24, true);
     if (n === 0 || n > samples.length - i) throw new Error('encoder returned an invalid sample count');
-    if (metadata?.extraHeaders && i === 0 && n < samples.length) continuation = continuationHeader(base, metadata);
+    if (metadata?.extraHeaders && i === 0 && n < samples.length) {
+      core.checkSplitExtras(metadata.extraHeaders);
+      continuation = continuationHeader(base, metadata);
+    }
     // A partially filled final record may absorb samples from the next input block.
     if (holdTail && i > 0 && i + n === samples.length) break;
     yield bytes;
@@ -290,16 +292,56 @@ async function writeFileAtomically(filename, chunks) {
   }
 }
 
+// A failed Writable can emit its error after its write callback, or suppress both terminal events.
+// Share a stateless listener so even a silent sink cannot retain a command's input or output.
+function releaseTerminalGuard() {
+  this.off('error', releaseTerminalGuard);
+  this.off('close', releaseTerminalGuard);
+}
+
+async function writeStdout(chunks, stdout) {
+  let failure;
+  let rejectWrite;
+  const onError = error => {
+    failure = error;
+    rejectWrite?.(error);
+  };
+  const onClose = () => onError(failure || new Error('standard output closed'));
+  stdout.on('error', onError);
+  stdout.on('close', onClose);
+  try {
+    for await (const chunk of chunks) {
+      if (failure || !stdout.writable) throw failure || stdout.errored || new Error('standard output is closed');
+      await new Promise((resolve, reject) => {
+        rejectWrite = reject;
+        stdout.write(chunk, error => {
+          if (!error) return resolve();
+          if (!failure && !stdout.listeners('error').includes(releaseTerminalGuard)) {
+            stdout.once('error', releaseTerminalGuard);
+            stdout.once('close', releaseTerminalGuard);
+          }
+          reject(error);
+        });
+      });
+      rejectWrite = undefined;
+    }
+    if (failure) throw failure;
+  } finally {
+    stdout.off('error', onError);
+    stdout.off('close', onClose);
+  }
+}
+
 async function runCli(argv, core, io = process) {
   const options = optionsFor(argv);
   if (options.help) {
-    await pipeline(Readable.from([HELP]), io.stdout, { end: false });
+    await writeStdout([HELP], io.stdout);
     return;
   }
   const input = options.input === '-' ? io.stdin : fileChunks(options.input);
   const chunks = options.command === 'encode' ? encode(input, options, core) : convert(input, options, core);
   if (options.output === '-') {
-    await pipeline(chunks, io.stdout, { end: false });
+    await writeStdout(chunks, io.stdout);
   } else {
     await writeFileAtomically(options.output, chunks);
   }

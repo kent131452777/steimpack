@@ -4,6 +4,8 @@ package "kent131452777/steimpack/bridge"
 // Values
 pub fn advance_header(String, Double) -> String
 
+pub fn check_split_extras(String) -> Unit
+
 pub fn header_json(Bytes) -> String
 
 pub fn pack(FixedArray[Int32], Int32, Int32, Int32, String) -> Bytes

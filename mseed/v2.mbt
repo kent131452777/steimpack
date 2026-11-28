@@ -113,7 +113,9 @@ fn scan_v2(
   match (first, other) {
     (_, Ok(Some(layout))) => Some(layout)
     (Err(e), Err(_)) => raise e
-    (Err(e), _) if big != little => raise e
+    // Only parse() promises that the supplied bytes are a whole record. A
+    // streaming prefix may simply end before the other chain's first blockette.
+    (Err(e), _) if !framing_only => raise e
     _ => None
   }
 }
@@ -235,6 +237,9 @@ fn legacy_payload(
   if layout.data_at == 0 {
     guard samples == 0 else {
       raise BadLength("nonzero sample count without a payload")
+    }
+    if layout.frames > 0 && layout.encoding is (10 | 11 | 19) {
+      raise BadLength("compressed frames declared without a data section")
     }
     return b""
   }

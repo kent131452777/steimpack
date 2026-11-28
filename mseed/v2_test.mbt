@@ -204,3 +204,48 @@ test "unknown legacy sample counts preserve the whole declared data section" {
     @test.assert_eq(header_only.payload, b"")
   }
 }
+
+///|
+test "fragmented historic record waits for the later of two plausible blockette offsets" {
+  let bytes : FixedArray[Byte] = FixedArray::make(2048, 0)
+  bytes.blit_from_bytesview(0, legacy_fixture()[:48])
+  bytes.unsafe_write_uint16_be(20, 1800)
+  bytes.unsafe_write_uint16_be(22, 1)
+  bytes.unsafe_write_uint16_be(28, 0)
+  bytes.unsafe_write_uint16_be(30, 1)
+  bytes[39] = 1
+  bytes.unsafe_write_uint16_be(44, 832)
+  bytes.unsafe_write_uint16_be(46, 770)
+  bytes.blit_from_bytesview(770, b"\x03\xe8\x00\x00\x03\x01\x0b\x00")
+  bytes.blit_from_bytesview(832, b"\xff\xff\xff\x85")
+  let record = Bytes::from_array(bytes)
+  // The other interpretation reads year 2055 and looks at offset 515,
+  // where four zero padding bytes resemble an invalid blockette.
+  for count in [48, 518, 519, 769, 773, 776] {
+    @test.assert_eq(@mseed.record_length(record[:count].to_owned()), None)
+  }
+  @test.assert_eq(@mseed.record_length(record[:777].to_owned()), Some(2048))
+  let parsed = @mseed.parse(record)
+  @test.assert_eq(
+    (parsed.header.year, parsed.payload),
+    (1800, b"\xff\xff\xff\x85"),
+  )
+  // A complete input with an invalid chain still reports a header error.
+  let malformed = with_byte(record, 771, 0)
+  assert_true(
+    record_error(() => @mseed.parse(malformed)) is Some(@mseed.BadHeader(_)),
+  )
+}
+
+///|
+test "a positive compressed frame count requires a legacy data section" {
+  let header_only = with_byte(with_byte(legacy_fixture(), 31, 0), 45, 0)
+  for encoding in [10, 11, 19] {
+    let no_section = with_byte(header_only, 72, encoding.to_byte())
+    @test.assert_eq(@mseed.parse(no_section).payload, b"")
+    let contradicts = with_byte(no_section, 67, 1)
+    assert_true(
+      record_error(() => @mseed.parse(contradicts)) is Some(@mseed.BadLength(_)),
+    )
+  }
+}

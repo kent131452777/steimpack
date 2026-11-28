@@ -27,7 +27,7 @@ The first run of `interop.py` fetches the official sinusoid examples and legacy 
 | Input or experiment | Independent checks |
 | --- | --- |
 | FDSN Steim-1 and Steim-2 sinusoids | Compare all 500 and 499 samples with FDSN JSON. Their shared prefix is identical. Repacking the 500-point example as Steim-2 yields records of 499 and 1 because its final difference is 556,206,272. |
-| Four libmseed 2.4 fixtures | Both payload byte orders for both codecs. Compare all samples and each record's header, start and byte extent against libmseed. |
+| Four miniSEED 2.4 fixtures from libmseed 3.6.0 | Both payload byte orders for both codecs. Compare all samples and each record's header, start and byte extent against libmseed. |
 | IU.ANMO.00.BHZ, five minutes at 20 Hz | Compare all 6,000 samples across 15 source records. Convert v2 to v3 with each codec and decode with libmseed and SimpleMSeed. Check the identity, flags, original starts and translated extra headers. |
 | Producer interoperability | libmseed and SimpleMSeed each generate v3 records in both codecs. SteimPack reads all four streams and compares every integer with the original. |
 | Million-sample stream, 37 Hz | Encode and decode a 4,000,000-byte deterministic signal with each codec. Compare exact PCM bytes and every libmseed-decoded value. Check CRCs and each UTC start against an integer nanosecond oracle across leap-day midnight. |

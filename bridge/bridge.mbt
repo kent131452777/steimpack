@@ -9,6 +9,14 @@ fn[T] fail(message : String) -> T {
 }
 
 ///|
+#export_name("checkSplitExtras")
+pub fn check_split_extras(text : String) -> Unit {
+  ignore(@json.parse(text, reject_duplicate_keys=true)) catch {
+    e => fail("cannot split ambiguous extra headers: " + Show::to_string(e))
+  }
+}
+
+///|
 #export_name("recordLength")
 pub fn record_length(data : Bytes) -> Int32 {
   let size = @mseed.record_length(data) catch { e => fail(Show::to_string(e)) }
