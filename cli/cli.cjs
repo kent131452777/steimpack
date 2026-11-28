@@ -1,0 +1,308 @@
+'use strict';
+
+const { randomUUID } = require('node:crypto');
+const { createReadStream } = require('node:fs');
+const fs = require('node:fs/promises');
+const { endianness } = require('node:os');
+const path = require('node:path');
+const { Readable } = require('node:stream');
+const { finished, pipeline } = require('node:stream/promises');
+const { parseArgs } = require('node:util');
+
+const RECORD_LIMIT = 16 * 1024 * 1024;
+const LITTLE_ENDIAN = endianness() === 'LE';
+const HELP = `Usage: steimpack COMMAND [INPUT [OUTPUT]] [options]
+
+  inspect   Print one JSON object per miniSEED record, including byte offset and UTC start
+  decode    Write signed little-endian 32-bit samples in input record order
+  encode    Encode signed little-endian 32-bit samples as miniSEED 3
+  repack    Convert each input record to one or more miniSEED 3 records
+
+  -o, --output PATH     Write to PATH. Omitted paths and - use standard input or output.
+  --sid ID              Source identifier for encode, e.g. FDSN:XX_TEST__B_H_Z
+  --start TIMESTAMP     UTC start in years 0001..9999, e.g. 2024-02-29T23:59:59.123456789Z
+  --rate HZ             Positive sample rate for encode
+  --encoding FORMAT     steim1 or steim2 for encode and repack (default steim2)
+  --frames N            Maximum 64-byte frames per output record, 1..65536 (default 63)
+  -h, --help            Show this help
+
+Encode requires --sid, --start and --rate. Empty sample input produces an empty stream.
+Repack preserves source record boundaries. On splits, FDSN.Sequence stays on the first
+fragment and FDSN.DataQuality and FDSN.Time.Quality follow each fragment. Other extra
+headers require a single output record. Unmapped legacy blockettes prevent repacking.
+`;
+
+function monthLengths(year) {
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  return [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+}
+
+function parseStart(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?Z$/.exec(value);
+  if (!match) throw new Error('--start needs a UTC timestamp such as 2024-02-29T23:59:59.123456789Z');
+  const [year, month, date, hour, minute, second] = match.slice(1, 7).map(Number);
+  const months = monthLengths(year);
+  if (year < 1 || month < 1 || month > 12 || date < 1 || date > months[month - 1] || hour > 23 || minute > 59 || second > 60) {
+    throw new Error(`invalid calendar date or time in --start ${value}`);
+  }
+  const day = date + months.slice(0, month - 1).reduce((sum, days) => sum + days, 0);
+  return { year, day, hour, minute, second, nanosecond: Number((match[7] || '').padEnd(9, '0')) };
+}
+
+function formatStart(header) {
+  const months = monthLengths(header.year);
+  let day = header.day;
+  let month = 0;
+  while (day > months[month]) {
+    day -= months[month];
+    month++;
+  }
+  const two = value => String(value).padStart(2, '0');
+  const year = header.year < 10000 ? String(header.year).padStart(4, '0') : `+${String(header.year).padStart(6, '0')}`;
+  return `${year}-${two(month + 1)}-${two(day)}T${two(header.hour)}:${two(header.minute)}:${two(header.second)}.${String(header.nanosecond).padStart(9, '0')}Z`;
+}
+
+function optionsFor(argv) {
+  const [command, ...args] = argv;
+  if (!command || command === '--help' || command === '-h') return { help: true };
+  if (!['inspect', 'decode', 'encode', 'repack'].includes(command)) throw new Error(`unknown command ${command} (see --help)`);
+  const options = { help: { type: 'boolean', short: 'h' }, output: { type: 'string', short: 'o' } };
+  if (command === 'encode' || command === 'repack') {
+    options.encoding = { type: 'string', default: 'steim2' };
+    options.frames = { type: 'string', default: '63' };
+  }
+  if (command === 'encode') {
+    for (const key of ['sid', 'start', 'rate']) options[key] = { type: 'string' };
+  }
+  const { values, positionals } = parseArgs({ args, options, allowPositionals: true });
+  if (values.help) return { help: true };
+  if (positionals.length > 2) throw new Error('expected at most an input and an output path');
+  if (positionals.length === 2 && values.output !== undefined) throw new Error('output path specified twice');
+  const parsed = { command, input: positionals[0] ?? '-', output: values.output ?? positionals[1] ?? '-' };
+  if (values.encoding !== undefined) {
+    if (values.encoding !== 'steim1' && values.encoding !== 'steim2') throw new Error('--encoding must be steim1 or steim2');
+    parsed.encoding = values.encoding === 'steim1' ? 10 : 11;
+    parsed.frames = Number(values.frames);
+    if (!/^\d+$/.test(values.frames) || parsed.frames < 1 || parsed.frames > 65536) throw new Error('--frames must be an integer from 1 to 65536');
+  }
+  if (command === 'encode') {
+    if (!values.sid || !/^[\x20-\x7e]{1,255}$/.test(values.sid)) throw new Error('--sid requires 1 to 255 printable ASCII bytes');
+    const start = parseStart(values.start);
+    const rate = Number(values.rate);
+    if (!Number.isFinite(rate) || rate <= 0) throw new Error('--rate requires a positive finite sample rate in Hz');
+    parsed.header = JSON.stringify({ version: 3, encoding: parsed.encoding, sampleCount: 0, sourceId: values.sid,
+      ...start, sampleRate: rate, flags: 0, publicationVersion: 0, extraHeaders: '' });
+  }
+  return parsed;
+}
+
+function recordError(offset, error) {
+  return new Error(`record at byte ${offset}: ${error?.message || String(error)}`, { cause: error });
+}
+
+async function* readRecords(chunks, recordLength) {
+  let buffer = Buffer.alloc(0);
+  let start = 0;
+  let end = 0;
+  let offset = 0;
+  let length = 0;
+  for await (const chunk of chunks) {
+    let pos = 0;
+    while (pos < chunk.length) {
+      const pending = end - start;
+      const take = Math.min(RECORD_LIMIT - pending, chunk.length - pos);
+      if (end + take > buffer.length) {
+        const needed = pending + take;
+        const next = needed > buffer.length
+          ? Buffer.allocUnsafe(Math.min(RECORD_LIMIT, Math.max(256, needed, buffer.length * 2))) : buffer;
+        buffer.copy(next, 0, start, end);
+        buffer = next;
+        start = 0;
+        end = pending;
+      }
+      buffer.set(chunk.subarray(pos, pos + take), end);
+      end += take;
+      pos += take;
+      while (start < end) {
+        if (!length) {
+          try {
+            length = recordLength(buffer.subarray(start, end));
+          } catch (error) { throw recordError(offset, error); }
+          if (!Number.isInteger(length) || length < 0) throw recordError(offset, 'invalid record length');
+          if (length > RECORD_LIMIT || (!length && end - start === RECORD_LIMIT)) throw recordError(offset, 'record exceeds 16 MiB');
+        }
+        if (!length || length > end - start) break;
+        yield { offset, bytes: Buffer.from(buffer.subarray(start, start + length)) };
+        start += length;
+        offset += length;
+        length = 0;
+      }
+      if (start === end) start = end = 0;
+    }
+  }
+  if (end !== start) {
+    const expected = length ? ` of ${length} bytes` : ' bytes of an incomplete header';
+    throw recordError(offset, `truncated input, received ${end - start}${expected}`);
+  }
+}
+
+function samplesFromLE(bytes) {
+  const n = bytes.length / 4;
+  if (LITTLE_ENDIAN && bytes.byteOffset % 4 === 0) return new Int32Array(bytes.buffer, bytes.byteOffset, n);
+  const samples = new Int32Array(n);
+  for (let i = 0; i < n; i++) samples[i] = bytes.readInt32LE(i * 4);
+  return samples;
+}
+
+function* samplesToLE(samples) {
+  for (let i = 0; i < samples.length; i += 16384) {
+    const n = Math.min(16384, samples.length - i);
+    if (LITTLE_ENDIAN && samples instanceof Int32Array) {
+      yield Buffer.from(samples.buffer, samples.byteOffset + 4 * i, 4 * n);
+    } else {
+      const bytes = Buffer.allocUnsafe(4 * n);
+      for (let j = 0; j < n; j++) bytes.writeInt32LE(samples[i + j], j * 4);
+      yield bytes;
+    }
+  }
+}
+
+function continuationHeader(base, header) {
+  const extras = JSON.parse(header.extraHeaders);
+  const hasOnly = (value, keys) => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => keys.includes(key));
+  const fdsn = extras.FDSN === undefined ? {} : extras.FDSN;
+  const time = fdsn?.Time === undefined ? {} : fdsn.Time;
+  if (!hasOnly(extras, ['FDSN']) || !hasOnly(fdsn, ['Sequence', 'DataQuality', 'Time']) || !hasOnly(time, ['Quality']) ||
+      ('Sequence' in fdsn && !Number.isSafeInteger(fdsn.Sequence)) || ('DataQuality' in fdsn && typeof fdsn.DataQuality !== 'string') ||
+      ('Quality' in time && !Number.isSafeInteger(time.Quality))) {
+    throw new Error('cannot split a record with unsupported extra headers');
+  }
+  if (!('Sequence' in fdsn)) return base;
+  const { Sequence, ...repeated } = fdsn;
+  const extraHeaders = Object.keys(repeated).length ? JSON.stringify({ FDSN: repeated }) : '';
+  return JSON.stringify({ ...header, extraHeaders });
+}
+
+function* packSamples(samples, options, core, base, total, holdTail, metadata) {
+  let i = 0;
+  let continuation = base;
+  while (i < samples.length) {
+    const offset = total + i;
+    if (!Number.isSafeInteger(offset)) throw new Error('sample offset exceeds the exact integer range');
+    const header = offset === 0 ? base : core.advanceHeader(continuation, offset);
+    const bytes = core.pack(samples, i, options.frames, options.encoding, header);
+    const n = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(24, true);
+    if (n === 0 || n > samples.length - i) throw new Error('encoder returned an invalid sample count');
+    if (metadata?.extraHeaders && i === 0 && n < samples.length) continuation = continuationHeader(base, metadata);
+    // A partially filled final record may absorb samples from the next input block.
+    if (holdTail && i > 0 && i + n === samples.length) break;
+    yield bytes;
+    i += n;
+  }
+  return i;
+}
+
+async function* encode(input, options, core) {
+  // Each frame has 15 data words, with two words reserved for X0 and Xn in frame one.
+  const capacity = (15 * options.frames - 2) * (options.encoding === 10 ? 4 : 7);
+  const window = Buffer.allocUnsafe(capacity * 4);
+  let used = 0;
+  let total = 0;
+  for await (const chunk of input) {
+    let pos = 0;
+    while (pos < chunk.length) {
+      const n = Math.min(window.length - used, chunk.length - pos);
+      window.set(chunk.subarray(pos, pos + n), used);
+      used += n;
+      pos += n;
+      if (used === window.length) {
+        const consumed = yield* packSamples(samplesFromLE(window), options, core, options.header, total, true);
+        window.copyWithin(0, consumed * 4, used);
+        used -= consumed * 4;
+        total += consumed;
+      }
+    }
+  }
+  const tail = used % 4;
+  if (tail) throw new Error(`partial signed int32 at byte ${total * 4 + used - tail}: ${tail} trailing byte(s)`);
+  yield* packSamples(samplesFromLE(window.subarray(0, used)), options, core, options.header, total, false);
+}
+
+async function* convert(input, options, core) {
+  for await (const { bytes, offset } of readRecords(input, core.recordLength)) {
+    try {
+      if (options.command === 'decode') {
+        yield* samplesToLE(core.unpack(bytes));
+        continue;
+      }
+      const base = core.headerJson(bytes);
+      const header = JSON.parse(base);
+      if (options.command === 'inspect') {
+        yield `${JSON.stringify({ offset, length: bytes.length, start: formatStart(header), ...header })}\n`;
+        continue;
+      }
+      if (header.unmappedBlockettes?.length) throw new Error(`unmapped miniSEED 2 blockettes: ${header.unmappedBlockettes.join(', ')}`);
+      if (header.version === 3 && header.sampleCount === 0 && bytes.readUInt32LE(36) === 0) {
+        yield bytes;
+        continue;
+      }
+      const decoded = core.unpack(bytes);
+      const samples = decoded instanceof Int32Array ? decoded : Int32Array.from(decoded);
+      if (samples.length === 0) yield core.pack(samples, 0, options.frames, options.encoding, base);
+      else yield* packSamples(samples, options, core, base, 0, false, header);
+    } catch (error) { throw recordError(offset, error); }
+  }
+}
+
+async function* fileChunks(filename) {
+  const stream = createReadStream(filename);
+  try {
+    yield* stream;
+  } finally {
+    stream.destroy();
+    await finished(stream).catch(() => {});
+  }
+}
+
+async function writeFileAtomically(filename, chunks) {
+  let target = path.resolve(filename);
+  let previous = await fs.lstat(target).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (previous?.isSymbolicLink()) {
+    target = await fs.realpath(target);
+    previous = await fs.stat(target);
+  }
+  if (previous && !previous.isFile()) throw new Error(`output must be a regular file: ${filename} (use - for standard output)`);
+  const temp = path.join(path.dirname(target), `.steimpack-${randomUUID()}.tmp`);
+  const file = await fs.open(temp, 'wx', previous ? previous.mode & 0o777 : 0o666);
+  let renamed = false;
+  try {
+    try {
+      for await (const chunk of chunks) await file.writeFile(chunk);
+    } finally {
+      await file.close();
+    }
+    await fs.rename(temp, target);
+    renamed = true;
+  } finally {
+    if (!renamed) await fs.unlink(temp);
+  }
+}
+
+async function runCli(argv, core, io = process) {
+  const options = optionsFor(argv);
+  if (options.help) {
+    await pipeline(Readable.from([HELP]), io.stdout, { end: false });
+    return;
+  }
+  const input = options.input === '-' ? io.stdin : fileChunks(options.input);
+  const chunks = options.command === 'encode' ? encode(input, options, core) : convert(input, options, core);
+  if (options.output === '-') {
+    await pipeline(chunks, io.stdout, { end: false });
+  } else {
+    await writeFileAtomically(options.output, chunks);
+  }
+}
+
+module.exports = { readRecords, runCli };
