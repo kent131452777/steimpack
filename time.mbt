@@ -38,16 +38,31 @@ fn elapsed(rate : Double, offset : Int64) -> (Int64, Int32) raise WaveformError 
     let hz = rate.to_int64()
     return (offset / hz, ((offset % hz * 1000000000L + hz / 2L) / hz).to_int())
   }
-  let seconds = if rate > 0.0 {
-    offset.to_double() / rate
+  // The binary64 magnitude is significand * 2^power. Subnormals have no
+  // implicit leading bit and share the exponent of the smallest normal.
+  let bits = rate.abs().reinterpret_as_uint64()
+  let exponent = (bits >> 52).to_int()
+  let fraction = bits & 0x000fffffffffffffUL
+  let significand = if exponent == 0 {
+    fraction
   } else {
-    offset.to_double() * -rate
+    fraction | (1UL << 52)
   }
-  guard seconds.is_finite() && seconds < 316000000000.0 else {
+  let power = exponent.max(1) - 1075
+  let rate_numerator = @bigint.BigInt::from_uint64(significand) << power.max(0)
+  let rate_denominator = 1N << (-power).max(0)
+  let ticks = @bigint.BigInt::from_int64(offset) * 1000000000N
+  let (numerator, denominator) = if rate > 0.0 {
+    (ticks * rate_denominator, rate_numerator)
+  } else {
+    (ticks * rate_numerator, rate_denominator)
+  }
+  let nanoseconds = (numerator + (denominator >> 1)) / denominator
+  let seconds = nanoseconds / 1000000000N
+  guard seconds <= 316000000000N else {
     raise InvalidWaveform("sample timestamp exceeds the calendar range")
   }
-  let whole = seconds.to_int64()
-  (whole, ((seconds - whole.to_double()) * 1000000000.0).round().to_int())
+  (seconds.to_int64(), (nanoseconds % 1000000000N).to_int())
 }
 
 ///|
