@@ -292,6 +292,13 @@ async function writeFileAtomically(filename, chunks) {
   }
 }
 
+// A failed Writable can emit its error after its write callback, or suppress both terminal events.
+// Share a stateless listener so even a silent sink cannot retain a command's input or output.
+function releaseTerminalGuard() {
+  this.off('error', releaseTerminalGuard);
+  this.off('close', releaseTerminalGuard);
+}
+
 async function writeStdout(chunks, stdout) {
   let failure;
   let rejectWrite;
@@ -308,9 +315,12 @@ async function writeStdout(chunks, stdout) {
       await new Promise((resolve, reject) => {
         rejectWrite = reject;
         stdout.write(chunk, error => {
-          // Node calls the write callback before emitting its error, including with an async _destroy.
-          if (error) failure = error;
-          else resolve();
+          if (!error) return resolve();
+          if (!failure && !stdout.listeners('error').includes(releaseTerminalGuard)) {
+            stdout.once('error', releaseTerminalGuard);
+            stdout.once('close', releaseTerminalGuard);
+          }
+          reject(error);
         });
       });
       rejectWrite = undefined;

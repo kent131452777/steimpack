@@ -142,8 +142,29 @@ test('a delayed output error rejects the command and its later error event is ha
     write(bytes, _, done) { setImmediate(() => done(new Error('sink failed'))); },
     destroy(error, done) { setTimeout(() => done(error), 10); },
   });
+  const closed = new Promise(resolve => stdout.once('close', resolve));
   await assert.rejects(adapter.runCli(['decode'], byteRecords, { stdin: [Buffer.of(41)], stdout }), /sink failed/);
-  await new Promise(resolve => setTimeout(resolve, 20));
+  await closed;
+  assert.equal(stdout.listenerCount('error'), 0);
+  assert.equal(stdout.listenerCount('close'), 0);
+});
+
+test('a sink that suppresses error and close rejects from its write callback and guards a later error once', async t => {
+  let completeDestroy;
+  const stdout = new Writable({
+    emitClose: false,
+    write(_, __, done) { done(new Error('quiet sink failed')); },
+    destroy(_, done) { completeDestroy = done; },
+  });
+  const watchdog = new Promise((_, reject) => {
+    const timer = setTimeout(() => reject(new Error('still waiting for a suppressed event')), 250);
+    t.after(() => clearTimeout(timer));
+  });
+  await assert.rejects(Promise.race([adapter.runCli(['--help'], {}, { stdout }), watchdog]), /quiet sink failed/);
+  completeDestroy();
+  await assert.rejects(adapter.runCli(['--help'], {}, { stdout }), /quiet sink failed/);
+  assert.equal(stdout.listenerCount('error'), 1);
+  stdout.emit('error', new Error('delayed failure'));
   assert.equal(stdout.listenerCount('error'), 0);
   assert.equal(stdout.listenerCount('close'), 0);
 });
