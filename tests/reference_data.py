@@ -1,0 +1,52 @@
+"""Acquire and verify the reference corpus used by the interoperability tests."""
+from hashlib import sha256
+from pathlib import Path
+from shutil import copyfile
+from time import sleep
+from urllib.error import URLError
+from urllib.request import Request, urlopen
+
+FDSN = "https://docs.fdsn.org/projects/miniseed3/en/latest/_downloads/"
+LIBMSEED = "https://raw.githubusercontent.com/EarthScope/libmseed/deb2146d3c0bffb5f86f070a24ccdf683fffffa6/test/data/"
+STATION = "https://service.earthscope.org/fdsnws/dataselect/1/query?net=IU&sta=ANMO&loc=00&cha=BHZ&start=2010-02-27T06:30:00.000&end=2010-02-27T06:35:00.000"
+FILES = {
+    "s1.mseed3": (FDSN + "c90a6fa16641c8f760b408297987eb4e/reference-sinusoid-steim1.mseed3", "539b4857e12043a3f0170bbd16aef2db3eafe1e7c476fd542594097533ead22d"),
+    "s1.json": (FDSN + "8d7be9aca12c4f27970d7fdd1030fd4e/reference-sinusoid-steim1.json", "4bb09e4020585be590b449075997614e1310506bfeaaf0fd79a9079f455bba8c"),
+    "s2.mseed3": (FDSN + "7726fd31d0dac9059dc0f31d88e44c99/reference-sinusoid-steim2.mseed3", "7ddcae1b95f18accb4641f596e9670ce50734c5b7a386fc4e3a4677f4ca21437"),
+    "s2.json": (FDSN + "9bad088d31f1e86d9922d0d07539373d/reference-sinusoid-steim2.json", "825555acf6a18bbd7d6e72a5ad42910defd2b2e3b9a0e9380b8780963ba660c3"),
+    "station.mseed": (STATION, "c536794e4aaac4797971371eec79ab1b07b7ee17cf236109777c7ead72fe0a55"),
+}
+for name, digest in {
+    "reference-testdata-steim1.mseed2": "1b05cd8a196df414a726bf6ad692f2a4b9042e47905a64a78f9d346c624d4f0f",
+    "reference-testdata-steim1-LE.mseed2": "71254ffb641ac267abee310688e7c83eabfe6fe649b0a83e9ea6fe2a8091c401",
+    "reference-testdata-steim2.mseed2": "4ad1e5cb3ed9e5e398c8610dc26b52f202d895e8b2d14d7e8503ed026b0e2ed7",
+    "reference-testdata-steim2-LE.mseed2": "87df5f5235338e8a82722441e94b899ce703737b3bb9a4b57b43d22793bb1b8f",
+}.items():
+    FILES[name] = (LIBMSEED + name, digest)
+
+
+def acquire(cache: Path) -> Path:
+    cache.mkdir(parents=True, exist_ok=True)
+    for name, (url, digest) in FILES.items():
+        dest = cache / name
+        if not dest.exists():
+            station = Path(__file__).parent / "data" / name
+            if station.is_file():
+                copyfile(station, dest)
+            else:
+                request = Request(url, headers={"User-Agent": "SteimPack reference tests"})
+                for attempt in range(3):
+                    try:
+                        with urlopen(request, timeout=30) as response:
+                            data = response.read()
+                        break
+                    except (TimeoutError, URLError):
+                        if attempt == 2:
+                            raise
+                        sleep(2 ** attempt)
+                if sha256(data).hexdigest() != digest:
+                    raise ValueError(f"reference download changed: {name}")
+                dest.write_bytes(data)
+        if sha256(dest.read_bytes()).hexdigest() != digest:
+            raise ValueError(f"unexpected reference SHA-256: {name}")
+    return cache
