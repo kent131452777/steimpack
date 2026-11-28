@@ -64,6 +64,11 @@ fn pcm(
 /// Decode one integer waveform record. Both byte orders are accepted for legacy
 /// input. A genuine header-only miniSEED 3 record yields an empty series.
 pub fn samples(record : @mseed.Record) -> Array[Int32] raise WaveformError {
+  if record.sample_count == 0 && !record.payload.is_empty() {
+    raise InvalidWaveform(
+      "cannot recover an integer waveform from a nonempty payload with unknown sample count",
+    )
+  }
   match record.encoding {
     0 if record.sample_count == 0 && record.payload.is_empty() => []
     1 =>
