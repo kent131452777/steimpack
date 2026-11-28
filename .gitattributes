@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.mseed binary
+*.mseed2 binary
+*.mseed3 binary
