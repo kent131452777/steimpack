@@ -5,8 +5,7 @@ const { createReadStream } = require('node:fs');
 const fs = require('node:fs/promises');
 const { endianness } = require('node:os');
 const path = require('node:path');
-const { Readable } = require('node:stream');
-const { finished, pipeline } = require('node:stream/promises');
+const { finished } = require('node:stream/promises');
 const { parseArgs } = require('node:util');
 
 const RECORD_LIMIT = 16 * 1024 * 1024;
@@ -290,16 +289,46 @@ async function writeFileAtomically(filename, chunks) {
   }
 }
 
+async function writeStdout(chunks, stdout) {
+  let failure;
+  let rejectWrite;
+  const onError = error => {
+    failure = error;
+    rejectWrite?.(error);
+  };
+  const onClose = () => onError(failure || new Error('standard output closed'));
+  stdout.on('error', onError);
+  stdout.on('close', onClose);
+  try {
+    for await (const chunk of chunks) {
+      if (failure || !stdout.writable) throw failure || stdout.errored || new Error('standard output is closed');
+      await new Promise((resolve, reject) => {
+        rejectWrite = reject;
+        stdout.write(chunk, error => {
+          // Node calls the write callback before emitting its error, including with an async _destroy.
+          if (error) failure = error;
+          else resolve();
+        });
+      });
+      rejectWrite = undefined;
+    }
+    if (failure) throw failure;
+  } finally {
+    stdout.off('error', onError);
+    stdout.off('close', onClose);
+  }
+}
+
 async function runCli(argv, core, io = process) {
   const options = optionsFor(argv);
   if (options.help) {
-    await pipeline(Readable.from([HELP]), io.stdout, { end: false });
+    await writeStdout([HELP], io.stdout);
     return;
   }
   const input = options.input === '-' ? io.stdin : fileChunks(options.input);
   const chunks = options.command === 'encode' ? encode(input, options, core) : convert(input, options, core);
   if (options.output === '-') {
-    await pipeline(chunks, io.stdout, { end: false });
+    await writeStdout(chunks, io.stdout);
   } else {
     await writeFileAtomically(options.output, chunks);
   }

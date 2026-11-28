@@ -117,3 +117,49 @@ test('empty PCM encodes as an empty stream and help describes the four commands'
     assert.match(output.bytes().toString(), new RegExp(`\\b${command}\\b`));
   }
 });
+
+const byteRecords = { recordLength: () => 1, unpack: bytes => Int32Array.of(bytes[0]) };
+
+test('runCli waits for every borrowed output write and leaves the stream reusable without listeners', async () => {
+  const delivered = [];
+  const stdout = new Writable({
+    write(bytes, _, done) { setImmediate(() => { delivered.push(bytes.readInt32LE()); done(); }); },
+  });
+  const events = () => stdout.eventNames().map(event => [event, stdout.listenerCount(event)]);
+  const initial = events();
+  for (const value of [9, 17]) {
+    await adapter.runCli(['decode'], byteRecords, { stdin: [Buffer.of(value, value + 1)], stdout });
+    assert.equal(delivered.at(-1), value + 1);
+    assert.equal(stdout.writableLength, 0);
+    assert.equal(stdout.writable, true);
+    assert.deepEqual(events(), initial);
+  }
+  assert.deepEqual(delivered, [9, 10, 17, 18]);
+});
+
+test('a delayed output error rejects the command and its later error event is handled', { timeout: 2000 }, async () => {
+  const stdout = new Writable({
+    write(bytes, _, done) { setImmediate(() => done(new Error('sink failed'))); },
+    destroy(error, done) { setTimeout(() => done(error), 10); },
+  });
+  await assert.rejects(adapter.runCli(['decode'], byteRecords, { stdin: [Buffer.of(41)], stdout }), /sink failed/);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(stdout.listenerCount('error'), 0);
+  assert.equal(stdout.listenerCount('close'), 0);
+});
+
+test('a slow output applies backpressure to the source and an input failure leaves it usable', async () => {
+  let flushed = 0;
+  const stdout = new Writable({
+    highWaterMark: 1,
+    write(_, __, done) { setImmediate(() => { flushed++; done(); }); },
+  });
+  async function* damaged() {
+    yield Buffer.of(7);
+    assert.equal(flushed, 1);
+    throw new Error('damaged tail');
+  }
+  await assert.rejects(adapter.runCli(['decode'], byteRecords, { stdin: damaged(), stdout }), /damaged tail/);
+  await adapter.runCli(['decode'], byteRecords, { stdin: [Buffer.of(11)], stdout });
+  assert.equal(flushed, 2);
+});
