@@ -192,7 +192,10 @@ function* packSamples(samples, options, core, base, total, holdTail, metadata) {
     const bytes = core.pack(samples, i, options.frames, options.encoding, header);
     const n = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(24, true);
     if (n === 0 || n > samples.length - i) throw new Error('encoder returned an invalid sample count');
-    if (metadata?.extraHeaders && i === 0 && n < samples.length) continuation = continuationHeader(base, metadata);
+    if (metadata?.extraHeaders && i === 0 && n < samples.length) {
+      core.checkSplitExtras(metadata.extraHeaders);
+      continuation = continuationHeader(base, metadata);
+    }
     // A partially filled final record may absorb samples from the next input block.
     if (holdTail && i > 0 && i + n === samples.length) break;
     yield bytes;

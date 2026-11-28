@@ -144,6 +144,16 @@ test('repack refuses malformed or unfamiliar FDSN extra fields when splitting a 
   }
 });
 
+test('duplicate JSON keys survive an unsplit record and prevent ambiguous metadata on a split', async () => {
+  const record = await cli(['encode', ...metadata, '--encoding=steim1'], [pcm([0, 1073741824])]);
+  for (const extra of ['{"FDSN":{"Event":{}},"FDSN":{"Sequence":19}}', '{"FDSN":{"Time":{"Quality":10,"Quality":20}}}']) {
+    const input = annotate(record, extra);
+    const preserved = await cli(['repack', '--encoding=steim1'], [input]);
+    assert.equal(lines(await cli(['inspect'], [preserved]))[0].extraHeaders, extra);
+    await assert.rejects(cli(['repack'], [input]), /duplicate/i);
+  }
+});
+
 test('a legacy station record with blockette 1000 last decodes and splits at the corrected sample times', async () => {
   const station = await readFile(stationFixture);
   const record = Buffer.from(station.subarray(0, 512));
