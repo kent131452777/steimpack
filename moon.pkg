@@ -1,1 +1,4 @@
-
+import {
+  "kent131452777/steimpack/codec",
+  "kent131452777/steimpack/mseed",
+}
