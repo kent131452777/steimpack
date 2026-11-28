@@ -1,0 +1,37 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "kent131452777/steimpack"
+
+import {
+  "kent131452777/steimpack/codec",
+  "kent131452777/steimpack/mseed",
+}
+
+// Values
+pub fn advance_header(@mseed.Header, Int64) -> @mseed.Header raise WaveformError
+
+pub fn pack_record(@mseed.Header, @codec.Encoding, ArrayView[Int32], max_frames~ : Int32) -> (Bytes, Int32) raise WaveformError
+
+pub fn samples(@mseed.Record) -> Array[Int32] raise WaveformError
+
+pub fn time_at(SampleTime, Double, Int64) -> SampleTime raise WaveformError
+
+// Errors
+pub(all) suberror WaveformError {
+  InvalidWaveform(String)
+}
+pub impl Show for WaveformError
+
+// Types and methods
+#derive(Eq)
+pub(all) struct SampleTime {
+  year : Int32
+  day : Int32
+  hour : Int32
+  minute : Int32
+  second : Int32
+  nanosecond : Int32
+}
+
+// Type aliases
+
+// Traits

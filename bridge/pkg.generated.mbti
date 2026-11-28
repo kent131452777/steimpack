@@ -1,0 +1,21 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "kent131452777/steimpack/bridge"
+
+// Values
+pub fn advance_header(String, Double) -> String
+
+pub fn header_json(Bytes) -> String
+
+pub fn pack(FixedArray[Int32], Int32, Int32, Int32, String) -> Bytes
+
+pub fn record_length(Bytes) -> Int32
+
+pub fn unpack(Bytes) -> FixedArray[Int32]
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

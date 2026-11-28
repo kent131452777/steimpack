@@ -1,0 +1,15 @@
+import {
+  "kent131452777/steimpack" @wave,
+  "kent131452777/steimpack/mseed",
+  "kent131452777/steimpack/codec",
+  "moonbitlang/core/json",
+  "moonbitlang/core/encoding/utf8",
+}
+
+pkgtype(kind: "foreign_library")
+
+supported_targets = "js"
+
+options(
+  link: { "js": { "format": "cjs" } },
+)
