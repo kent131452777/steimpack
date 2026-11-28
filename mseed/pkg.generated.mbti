@@ -1,0 +1,53 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "kent131452777/steimpack/mseed"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn make_v3(Header, Int32, Int32, Bytes) -> Bytes raise RecordError
+
+pub fn parse(Bytes) -> Record raise RecordError
+
+pub fn record_length(Bytes) -> Int32? raise RecordError
+
+// Errors
+#derive(@debug.Debug)
+pub(all) suberror RecordError {
+  BadHeader(String)
+  BadLength(String)
+  BadChecksum(UInt32, UInt32)
+}
+pub impl Show for RecordError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Header {
+  source_id : String
+  year : Int32
+  day : Int32
+  hour : Int32
+  minute : Int32
+  second : Int32
+  nanosecond : Int32
+  rate : Double
+  flags : Int32
+  publication : Int32
+  extra : Bytes
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Record {
+  header : Header
+  version : Int32
+  encoding : Int32
+  sample_count : Int32
+  little_endian : Bool
+  payload : Bytes
+  byte_length : Int32
+}
+
+// Type aliases
+
+// Traits
