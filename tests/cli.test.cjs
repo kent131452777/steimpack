@@ -108,12 +108,12 @@ test('a partial final int32 leaves the source and a previous destination intact'
   assert.deepEqual((await readdir(dir)).sort(), ['existing.ms', 'partial.i32']);
 });
 
-test('empty PCM encodes as an empty stream and help describes the four commands', async () => {
+test('empty PCM encodes as an empty stream and help lists all commands', async () => {
   const output = collect();
   await adapter.runCli(encodeArgs, {}, { stdin: Readable.from([]), stdout: output.stream });
   assert.equal(output.bytes().length, 0);
   await adapter.runCli(['--help'], {}, { stdout: output.stream });
-  for (const command of ['encode', 'decode', 'inspect', 'repack']) {
+  for (const command of ['encode', 'decode', 'inspect', 'repack', 'timeline']) {
     assert.match(output.bytes().toString(), new RegExp(`\\b${command}\\b`));
   }
 });
