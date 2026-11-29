@@ -7,18 +7,7 @@ pub fn advance_header(
   if offset == 0L {
     return header
   }
-  let t = time_at(
-    {
-      year: header.year,
-      day: header.day,
-      hour: header.hour,
-      minute: header.minute,
-      second: header.second,
-      nanosecond: header.nanosecond,
-    },
-    header.rate,
-    offset,
-  )
+  let t = time_at(SampleTime::from_header(header), header.rate, offset)
   {
     ..header,
     year: t.year,
@@ -33,12 +22,13 @@ pub fn advance_header(
 ///|
 fn pcm(
   data : Bytes,
-  count : Int32,
+  start : Int32,
+  end : Int32,
   size : Int32,
   little : Bool,
 ) -> Array[Int32] {
-  Array::makei(count, fn(i) {
-    let pos = i * size
+  Array::makei(end - start, fn(i) {
+    let pos = (start + i) * size
     let mut word = 0
     for j in 0..<size {
       let index = if little { pos + size - 1 - j } else { pos + j }
@@ -98,15 +88,33 @@ fn sample_layout(record : @mseed.Record) -> SampleLayout raise WaveformError {
 /// Decode one integer waveform record. Both byte orders are accepted for legacy
 /// input. Header-only records yield an empty series.
 pub fn samples(record : @mseed.Record) -> Array[Int32] raise WaveformError {
-  match sample_layout(record) {
+  samples_range(record, 0, record.sample_count)
+}
+
+///|
+/// Decode only sample indices in `[start, end)`. Check the entire PCM extent
+/// or integrate Steim differences through Xn, including for an empty range.
+pub fn samples_range(
+  record : @mseed.Record,
+  start : Int32,
+  end : Int32,
+) -> Array[Int32] raise WaveformError {
+  let layout = sample_layout(record)
+  guard start >= 0 && start <= end && end <= record.sample_count else {
+    raise InvalidWaveform(
+      "invalid sample range [\{start}, \{end}) for \{record.sample_count} samples",
+    )
+  }
+  match layout {
     HeaderOnly => []
-    Pcm(size) =>
-      pcm(record.payload, record.sample_count, size, record.little_endian)
+    Pcm(size) => pcm(record.payload, start, end, size, record.little_endian)
     Steim(format) =>
-      @codec.decode(
+      @codec.decode_range(
         format,
         record.payload,
         record.sample_count,
+        start,
+        end,
         little_endian=record.little_endian,
       ) catch {
         e => raise InvalidWaveform(e.to_string())

@@ -12,6 +12,7 @@ pub(all) enum Encoding {
 pub(all) suberror CodecError {
   InvalidPayloadLength(Int32)
   InvalidSampleCount(Int32)
+  InvalidSampleRange(Int32, Int32, Int32)
   InvalidFrameBudget(Int32)
   InvalidFrameControl(Int32)
   ReservedSteim2Mode(Int32, Int32, Int32, Int32)

@@ -6,6 +6,8 @@ pub impl Show for CodecError with fn output(self, logger) {
     InvalidSampleCount(n) =>
       logger <+
         "sample count \{n} exceeds the frame capacity or supported range"
+    InvalidSampleRange(start, end, n) =>
+      logger <+ "invalid sample range [\{start}, \{end}) for \{n} samples"
     InvalidFrameBudget(n) => logger <+ "frame budget \{n} must be positive"
     InvalidFrameControl(frame) =>
       logger <+
