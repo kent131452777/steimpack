@@ -176,8 +176,8 @@ fn scan_blockettes(
           raise BadHeader("duplicate blockette 1000")
         }
         let exp = data[at + 6].to_int()
-        guard exp >= 8 && exp <= 24 else {
-          raise BadLength("miniSEED 2 length is outside 256 bytes to 16 MiB")
+        guard exp >= 7 && exp <= 24 else {
+          raise BadLength("miniSEED 2 length is outside 128 bytes to 16 MiB")
         }
         let size = 1 << exp
         guard data_at <= size &&
