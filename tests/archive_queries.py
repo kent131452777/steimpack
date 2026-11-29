@@ -3,6 +3,7 @@ import argparse
 from collections import namedtuple
 from datetime import datetime, timezone
 from hashlib import sha256
+from io import BytesIO
 import json
 from math import isclose
 from pathlib import Path
@@ -11,6 +12,7 @@ import struct
 
 import numpy as np
 from pymseed import MS3Record, sample_time, timestr2nstime
+from simplemseed import readMSeed3Records
 
 from interop import ROOT, cli, utc_ns
 from native_scale import SAMPLE_COUNT, ramp_record
@@ -129,9 +131,12 @@ def check_annotations(binary, original):
     old, = read_archive(original)
     assert cli(binary, "select", data=original) == original
     assert window(binary, original, old.starttime, old.starttime + 1)["recordBytes"] == len(original)
-    result, = read_archive(cli(binary, "repack", data=original))
+    migrated = cli(binary, "repack", data=original)
+    result, = read_archive(migrated)
     assert (result.formatversion, result.sourceid, result.starttime, result.samplecnt) == (3, old.sourceid, old.starttime, 0)
     extra = json.loads(result.extra)["FDSN"]
+    independent, = readMSeed3Records(BytesIO(migrated), check_crc=True)
+    assert (independent.identifier, independent.header.numSamples, independent.eh["FDSN"]) == (old.sourceid, 0, extra)
     check_reference_subset(extra, json.loads(old.extra)["FDSN"])
     return {k: extra[k] for k in ("Event", "Time", "Clock") if k in extra}
 
