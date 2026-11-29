@@ -50,14 +50,7 @@ jobs:
           done
           tar -xzf "$tarball"
       - name: Run the downloaded executable in minimal Debian with networking disabled
-        run: |
-          cd _build/download
-          docker run --rm --network none -v "$PWD:/bincheck:ro" -v "$GITHUB_WORKSPACE/tests/data:/samples:ro" debian:bookworm-slim sh -ec '
-            if command -v node || command -v python3 || command -v moon; then exit 1; fi
-            /bincheck/steimcheck /samples/station.mseed
-            /bincheck/steimcheck < /samples/cola.mseed
-          ' > checked.jsonl
-          jq -se 'length == 2 and .[0] == {"records":15,"samples":6000,"bytes":7680,"mode":"waveform"} and .[1] == {"records":16,"samples":6000,"bytes":8192,"mode":"waveform"}' checked.jsonl
+        run: bash tests/native_install.sh _build/download/steimcheck
       - uses: actions/setup-node@v4
         with:
           node-version: 24

@@ -74,7 +74,7 @@ sha256sum --check --ignore-missing SHA256SUMS && tar -xzf "$archive"
 ./steimcheck tests/data/station.mseed
 ```
 
-这份样本的结果是 `{"records":15,"samples":6000,"bytes":7680,"mode":"waveform"}`。也可以把记录送入 `./steimcheck -`。遇到损坏记录时，程序以非零状态退出，并在标准错误报告字节位置。默认检查整数波形，包含压缩数据的末样本 Xn；对包含其他编码的档案可用 `--headers-only` 检查记录结构和 miniSEED 3 校验和。
+这份样本的结果是 `{"records":15,"samples":6000,"bytes":7680,"mode":"waveform"}`。也可以把记录送入 `./steimcheck -`。遇到损坏记录时，程序以非零状态退出，并在标准错误报告字节位置。默认检查整数波形，包含压缩数据的末样本 Xn。对包含其他编码的档案可用 `--headers-only` 检查记录结构和 miniSEED 3 校验和。
 
 ## 格式与验证
 
