@@ -128,7 +128,12 @@ fn set_flag_fields(
 }
 
 ///|
-fn legacy_extras(data : Bytes, correction : Int32, quality : Int32?) -> Bytes {
+fn legacy_extras(
+  data : Bytes,
+  correction : Int32,
+  layout : LegacyLayout,
+  header : Header,
+) -> (Bytes, Array[Int32]) {
   let fdsn : Map[String, Json] = {
     "DataQuality": Json::string(data[6].to_char().to_string()),
   }
@@ -145,7 +150,7 @@ fn legacy_extras(data : Bytes, correction : Int32, quality : Int32?) -> Bytes {
   }
   let activity = data[36].to_int()
   let time : Map[String, Json] = Map([])
-  if quality is Some(percent) {
+  if layout.quality is Some(percent) {
     time["Quality"] = Json::number(percent.to_double())
   }
   if correction != 0 {
@@ -156,11 +161,12 @@ fn legacy_extras(data : Bytes, correction : Int32, quality : Int32?) -> Bytes {
   } else if (activity & 32) != 0 {
     time["LeapSecond"] = -1
   }
+  let event : Map[String, Json] = Map([])
+  set_flag_fields(event, activity >> 2, ["Begin", "End", "", "", "InProgress"])
+  let unmapped = add_legacy_annotations(data, layout, header, fdsn, time, event)
   if !time.is_empty() {
     fdsn["Time"] = Json::object(time)
   }
-  let event : Map[String, Json] = Map([])
-  set_flag_fields(event, activity >> 2, ["Begin", "End", "", "", "InProgress"])
   if !event.is_empty() {
     fdsn["Event"] = Json::object(event)
   }
@@ -176,5 +182,8 @@ fn legacy_extras(data : Bytes, correction : Int32, quality : Int32?) -> Bytes {
   if !flags.is_empty() {
     fdsn["Flags"] = Json::object(flags)
   }
-  @utf8.encode(Json::object({ "FDSN": Json::object(fdsn) }).stringify())
+  (
+    @utf8.encode(Json::object({ "FDSN": Json::object(fdsn) }).stringify()),
+    unmapped,
+  )
 }

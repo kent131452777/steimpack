@@ -9,7 +9,7 @@ priv struct LegacyLayout {
   mut quality : Int32?
   mut microseconds : Int32
   mut frames : Int32
-  unmapped : Array[Int32]
+  other_blockettes : Array[(Int32, Int32)]
 }
 
 ///|
@@ -40,6 +40,16 @@ fn signed_word(value : Int32) -> Int32 {
     value - 65536
   } else {
     value
+  }
+}
+
+///|
+fn signed_byte(value : Byte) -> Int32 {
+  let n = value.to_int()
+  if n >= 128 {
+    n - 256
+  } else {
+    n
   }
 }
 
@@ -137,7 +147,7 @@ fn scan_blockettes(
     quality: None,
     microseconds: 0,
     frames: 0,
-    unmapped: [],
+    other_blockettes: [],
   }
   let mut bound = if data_at == 0 { MAX_RECORD_BYTES } else { data_at }
   let mut at = word(data, 46, little)
@@ -153,6 +163,9 @@ fn scan_blockettes(
     let next = word(data, at + 2, little)
     let size = match kind {
       100 => 12
+      200 => 52
+      201 => 60
+      500 => 200
       1000 | 1001 => 8
       _ => 4
     }
@@ -200,7 +213,7 @@ fn scan_blockettes(
         guard layout.rate_hz is None else {
           raise BadHeader("duplicate blockette 100")
         }
-        let hz = Float::reinterpret_from_uint(long_word(data, at + 4, little)).to_double()
+        let hz = legacy_float(data, at + 4, little)
         guard hz.is_finite() && hz >= 0.0 else {
           raise BadHeader("invalid blockette 100 sample rate")
         }
@@ -215,12 +228,11 @@ fn scan_blockettes(
           raise BadHeader("invalid blockette 1001 timing quality")
         }
         layout.quality = Some(quality)
-        let micros = data[at + 5].to_int()
-        layout.microseconds = if micros >= 128 { micros - 256 } else { micros }
+        layout.microseconds = signed_byte(data[at + 5])
         layout.frames = data[at + 7].to_int()
       }
       0 => raise BadHeader("invalid blockette type 0")
-      _ => layout.unmapped.push(kind)
+      _ => if !framing_only { layout.other_blockettes.push((kind, at)) }
     }
     at = next
   }
@@ -303,17 +315,18 @@ fn parse_v2(data : Bytes) -> Record raise RecordError {
       b'Q' => 3
       _ => 4
     },
-    extra: legacy_extras(data, correction, layout.quality),
+    extra: b"",
   }
   let ticks = if (data[36].to_int() & 2) == 0 { correction } else { 0 }
+  let (extra, unmapped) = legacy_extras(data, correction, layout, header)
   {
-    header: adjust_legacy_time(header, ticks, layout.microseconds),
+    header: adjust_legacy_time({ ..header, extra, }, ticks, layout.microseconds),
     version: 2,
     encoding: layout.encoding,
     sample_count: samples,
     little_endian: layout.data_little,
     payload: legacy_payload(data, layout, samples),
     byte_length: layout.size,
-    unmapped_blockettes: layout.unmapped,
+    unmapped_blockettes: unmapped,
   }
 }
