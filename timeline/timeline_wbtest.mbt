@@ -171,3 +171,61 @@ test "multi-century signed differences exceed the Int64 nanosecond range" {
     Overlap("A", -315506361601000000000N),
   ])
 }
+
+///|
+fn leap_day_sample(
+  id : String,
+  year : Int32,
+  day : Int32,
+  second : Int32,
+) -> @mseed.Record {
+  record(id, second, 1, rate=1.0, year~, day~, hour=23, minute=59)
+}
+
+///|
+test "an out-of-order start counts both previously labelled UTC leap seconds" {
+  let tracker = Tracker::new()
+  let june = leap_day_sample("A", 2015, 181, 60)
+  let december = leap_day_sample("A", 2016, 366, 60)
+  let before = leap_day_sample("A", 2015, 181, 59)
+  assert_eq(tracker.step(june), [])
+  assert_eq(tracker.step(december), [Gap("A", 47520000000000000N)])
+  assert_eq(tracker.step(before), [Overlap("A", -47520003000000000N)])
+}
+
+///|
+test "explicit leap labels can arrive in reverse order and count once per minute" {
+  let tracker = Tracker::new()
+  let december = leap_day_sample("A", 2016, 366, 60)
+  let june = leap_day_sample("A", 2015, 181, 60)
+  let before = leap_day_sample("A", 2015, 181, 59)
+  assert_eq(tracker.step(december), [])
+  for _ in 0..<2 {
+    assert_eq(tracker.step(june), [Overlap("A", -47520002000000000N)])
+    assert_eq(tracker.step(december), [Overlap("A", -1000000000N)])
+  }
+  // From 23:59:59 to January 1 midnight is 47,520,003 seconds including both
+  // leap labels. This long record extends two seconds beyond that frontier.
+  assert_eq(tracker.step({ ..before, sample_count: 47520005, }), [
+    Overlap("A", -47520003000000000N),
+  ])
+  assert_eq(tracker.step(record("A", 2, 1, rate=1.0, year=2017)), [])
+}
+
+///|
+test "learned leap history is isolated by source and discarded with its baseline" {
+  let tracker = Tracker::new()
+  assert_eq(tracker.step(leap_day_sample("A", 2015, 181, 60)), [])
+  assert_eq(tracker.step(leap_day_sample("A", 2016, 366, 60)), [
+    Gap("A", 47520000000000000N),
+  ])
+  assert_eq(tracker.step(record("B", 0, 1, rate=1.0, year=2017)), [])
+  assert_eq(tracker.step(leap_day_sample("B", 2015, 181, 59)), [
+    Overlap("B", -47520002000000000N),
+  ])
+  assert_true(tracker.step(record("A", 0, 0)) is [Unassessed("A", _)])
+  assert_eq(tracker.step(record("A", 0, 1, rate=1.0, year=2017)), [])
+  assert_eq(tracker.step(leap_day_sample("A", 2015, 181, 59)), [
+    Overlap("A", -47520002000000000N),
+  ])
+}

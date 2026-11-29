@@ -13,7 +13,8 @@ pub(all) enum Event {
 
 ///|
 /// Continuity state for an interleaved stream of parsed miniSEED records.
-/// Each active source retains its time coverage and last observed rate.
+/// Each active source retains its time coverage, last observed rate and distinct
+/// UTC minutes that its records explicitly mark with second 60.
 struct Tracker {
   tolerance_ns : @bigint.BigInt
   sources : Map[String, Coverage]
@@ -37,7 +38,7 @@ priv struct Coverage {
   start : Stamp
   duration_ns : @bigint.BigInt
   last_rate : Double
-  leap_minute : Int64?
+  leap_minutes : Array[Int64]
 }
 
 ///|
@@ -52,33 +53,26 @@ fn stamp(time : @wave.SampleTime) -> Stamp {
 }
 
 ///|
-/// An explicit leap label adds a 61st second to its minute. Civil minutes
-/// elsewhere have 60 seconds. Use BigInt after computing the whole seconds,
-/// so even the full supported Gregorian calendar fits.
+/// The insertion index in a sorted, unique history counts minutes strictly
+/// before the queried minute. Its own leap second is still part of that minute.
+fn leaps_before(leap_minutes : Array[Int64], minute : Int64) -> Int32 {
+  match leap_minutes.binary_search(minute) {
+    Ok(index) | Err(index) => index
+  }
+}
+
+///|
+/// Whole seconds fit in Int64 throughout the Gregorian years 1 through 9999.
+/// Scale to nanoseconds in BigInt to preserve that range.
 fn difference(
   actual : Stamp,
   reference : Stamp,
-  leap_minute : Int64?,
+  leap_seconds : Int32,
 ) -> @bigint.BigInt {
   let minutes = actual.minute - reference.minute
-  let mut seconds = minutes * 60L +
-    (actual.second - reference.second).to_int64()
-  if minutes != 0L {
-    let (first, last, sign) = if minutes > 0L {
-      (reference, actual, 1L)
-    } else {
-      (actual, reference, -1L)
-    }
-    if first.second == 60 {
-      seconds += sign
-    }
-    if leap_minute is Some(leap) &&
-      first.minute <= leap &&
-      leap < last.minute &&
-      (leap != first.minute || first.second != 60) {
-      seconds += sign
-    }
-  }
+  let seconds = minutes * 60L +
+    (actual.second - reference.second).to_int64() +
+    leap_seconds.to_int64()
   @bigint.BigInt::from_int64(seconds) * 1000000000N +
   @bigint.BigInt::from_int(actual.nanosecond - reference.nanosecond)
 }
@@ -106,7 +100,8 @@ fn Tracker::unassessed(
 /// Process a parsed record in input order using header timing for every
 /// encoding. A source's first data record establishes its baseline. Empty
 /// header-only records are skipped. Unknown counts, unknown rates and dates
-/// outside years 1 through 9999 yield Unassessed and clear that baseline.
+/// outside years 1 through 9999 yield Unassessed and clear that baseline,
+/// including its observed leap seconds.
 ///
 /// The exclusive end is one sample interval past the final sample, rounded by
 /// `@wave.time_at` to the nearest nanosecond. A contained or repeated record
@@ -139,23 +134,33 @@ pub fn Tracker::step(self : Tracker, record : @mseed.Record) -> Array[Event] {
     @wave.InvalidWaveform(reason) => return self.unassessed(id, reason)
   }
   let start = stamp(time)
-  let duration_ns = difference(stamp(end), start, None)
-  let previous = self.sources.get(id)
-  let leap_minute = if start.second == 60 {
-    Some(start.minute)
-  } else if previous is Some(cursor) {
-    cursor.leap_minute
+  let finish = stamp(end)
+  // time_at advances by a physical sample duration. Its civil result accounts
+  // for an explicitly labelled starting second when crossing into a new minute.
+  let start_leap = if start.second == 60 && finish.minute > start.minute {
+    1
   } else {
-    None
+    0
   }
-  let current = { start, duration_ns, last_rate: header.rate, leap_minute, }
+  let duration_ns = difference(finish, start, start_leap)
+  let previous = self.sources.get(id)
+  let leap_minutes = match previous {
+    Some(cursor) => cursor.leap_minutes
+    None => []
+  }
+  if start.second == 60 &&
+    leap_minutes.binary_search(start.minute) is Err(index) {
+    leap_minutes.insert(index, start.minute)
+  }
+  let current = { start, duration_ns, last_rate: header.rate, leap_minutes, }
   let events = []
   guard previous is Some(cursor) else {
     self.sources[id] = current
     return events
   }
-  let delta = difference(start, cursor.start, cursor.leap_minute) -
-    cursor.duration_ns
+  let leap_seconds = leaps_before(leap_minutes, start.minute) -
+    leaps_before(leap_minutes, cursor.start.minute)
+  let delta = difference(start, cursor.start, leap_seconds) - cursor.duration_ns
   if delta > self.tolerance_ns {
     events.push(Gap(id, delta))
   } else if -delta > self.tolerance_ns {
@@ -171,7 +176,7 @@ pub fn Tracker::step(self : Tracker, record : @mseed.Record) -> Array[Event] {
   self.sources[id] = if delta + duration_ns > 0N {
     current
   } else {
-    { ..cursor, last_rate: header.rate, leap_minute, }
+    { ..cursor, last_rate: header.rate, }
   }
   events
 }
