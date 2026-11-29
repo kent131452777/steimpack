@@ -28,10 +28,24 @@ fn exercise() -> Unit raise {
   let record = @mseed.parse(bytes)
   @wave.verify_samples(record)
   guard count == 3 && @wave.samples(record) == input else { abort("wrong waveform") }
+  let from = @wave.time_at(@wave.SampleTime::from_header(header), 20.0, 1L)
+  let until = @wave.time_at(@wave.SampleTime::from_header(header), 20.0, 2L)
+  let window = @wave.TimeWindow::new(from~, until~)
+  let (first, end) = window.indices(record)
+  guard window.contains_record(record) && @wave.samples_range(record, first, end) == [-4] else {
+    abort("wrong UTC window")
+  }
+  let inventory = @timeline.Availability::new()
+  ignore(inventory.step(record))
+  ignore(inventory.step(record))
+  match inventory.finish().to_array() {
+    [span] if span.covered_ns == 150000000N && span.bridged_ns == 0N => ()
+    _ => abort("wrong coverage for a duplicate")
+  }
   let tracker = @timeline.Tracker::new()
   guard tracker.step(record).is_empty() else { abort("unexpected timeline event") }
   match tracker.step(record) {
-    [Overlap(_, ns)] if ns == -150000000N => println("verified public codec and timeline")
+    [Overlap(_, ns)] if ns == -150000000N => println("verified public codec, UTC window and coverage")
     _ => abort("missing exact overlap")
   }
 }
@@ -56,7 +70,7 @@ def run(version):
         (root / "main.mbt").write_text(CONSUMER, encoding="utf-8")
         result = subprocess.run(["moon", "run", ".", "--target", "native", "--deny-warn"],
                                 cwd=root, check=True, stdout=subprocess.PIPE, text=True)
-        assert result.stdout.strip() == "verified public codec and timeline", result.stdout
+        assert result.stdout.strip() == "verified public codec, UTC window and coverage", result.stdout
         print(result.stdout.strip(), dep)
 
 

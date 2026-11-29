@@ -90,3 +90,17 @@ test "the smallest and largest finite rates respect the calendar bound" {
     assert_true(rejected)
   }
 }
+
+///|
+test "physical sample durations are rounded before calendar limits apply" {
+  assert_eq(sample_duration_ns(3.0, 2L), 666666667N)
+  assert_eq(sample_duration_ns(-400000000000.5, 1L), 400000000000500000000N)
+  assert_eq(
+    sample_duration_ns(1000000000.0, 9223372036854775807L),
+    9223372036854775807N,
+  )
+  assert_eq(
+    sample_duration_ns(1.0, 9223372036854775807L),
+    9223372036854775807000000000N,
+  )
+}

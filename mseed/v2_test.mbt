@@ -32,6 +32,21 @@ test "find blockette 1000 after rate and timing blockettes in a partial record" 
 }
 
 ///|
+test "frame and read 128-byte miniSEED 2 archive records" {
+  let bytes = with_byte(legacy_fixture()[:128].to_owned(), 74, 7)
+  @test.assert_eq(@mseed.record_length(bytes[:75].to_owned()), Some(128))
+  let r = @mseed.parse(bytes)
+  @test.assert_eq(
+    (r.byte_length, r.sample_count, r.payload),
+    (128, 2, b"\x01\x00\xfe\xff"),
+  )
+  assert_true(
+    record_error(() => @mseed.record_length(with_byte(bytes, 74, 6)))
+    is Some(@mseed.BadLength(_)),
+  )
+}
+
+///|
 test "apply SEED clock corrections across New Year, with distinct header and payload order" {
   let bytes = legacy_fixture()
   let r = @mseed.parse(bytes)
@@ -138,7 +153,7 @@ test "reject broken blockette chains and impossible sample or frame extents" {
       with_byte(bytes, 69, 233), // second 1001, no 1000
       with_byte(bytes, 73, 2), // neither byte order
       with_byte(bytes, 74, 31), // dangerous shift
-      with_byte(bytes, 74, 7), // below format minimum
+      with_byte(bytes, 74, 6), // below the smallest supported physical record
       with_byte(bytes, 30, 1), // too many int16 samples for data section
       with_byte(with_byte(bytes, 72, 10), 67, 12), // too many 64-byte frames
     ] {

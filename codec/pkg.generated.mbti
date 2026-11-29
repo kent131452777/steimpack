@@ -4,6 +4,8 @@ package "kent131452777/steimpack/codec"
 // Values
 pub fn decode(Encoding, Bytes, Int32, little_endian? : Bool) -> Array[Int32] raise CodecError
 
+pub fn decode_range(Encoding, Bytes, Int32, Int32, Int32, little_endian? : Bool) -> Array[Int32] raise
+
 pub fn encode(Encoding, ArrayView[Int32], max_frames~ : Int32) -> (Bytes, Int32) raise CodecError
 
 pub fn verify(Encoding, Bytes, Int32, little_endian? : Bool) -> Unit raise CodecError
@@ -20,6 +22,11 @@ pub(all) suberror CodecError {
 }
 pub fn CodecError::to_string(Self) -> String
 pub impl Show for CodecError
+
+pub(all) suberror SampleRangeError {
+  InvalidSampleRange(Int32, Int32, Int32)
+}
+pub impl Show for SampleRangeError
 
 // Types and methods
 #derive(Eq)

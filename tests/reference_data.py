@@ -26,9 +26,26 @@ for name, digest in {
     FILES[name] = (LIBMSEED + name, digest)
 
 
-def acquire(cache: Path) -> Path:
+ARCHIVE_FILES = {
+    name: (LIBMSEED + name, digest) for name, digest in {
+        "testdata-detection.record.mseed2": "1a336bc0ea6118438ace4951cbf2d33c9568b2972c9d70705ed7eccda99a4b30",
+        "reference-testdata-headeronly.mseed2": "3d3d8df17ae4bb51dc2328794080854fbccd8337719ba6aa045891c3851c6749",
+        "testdata-oneseries-mixedlengths-mixedorder.mseed2": "a52370ebbbe9b9d8140ffa81df1389d18ce2db452db8932e5167cb3058bb3c0b",
+        "testdata-oneseries-mixedlengths-mixedorder.mseed3": "12d6b9b3ec11a75c9f50e15c38fa1b5e6b41a8ad90bb1310338d53f42f75378c",
+        "testdata-3channel-signal.mseed2": "1c462f3d7b39fb0d6c39a9fe96234bc2310c4d46a9539688d6ad1ac8e0bd3777",
+        "testdata-3channel-signal.mseed3": "03e93a0d41308ae5d1ce11a67cb25f9dabffd523d7abe7745170e8c17ad62d4e",
+        "reference-testdata-float32.mseed2": "2432c61296524df547b039b5cfc72d0a84cadddbe2d3c7c2174b453173484f9c",
+        "reference-testdata-float64.mseed3": "0c06421edd842ffcf9a5b37f9176aeac15f53d8fda6c7a8d7550034c23d55c65",
+        "reference-testdata-oddrate.mseed2": "d58eff202ba9c90b1d57701e0792d449ce16ce900ddf1daf0d82c21275e0e653",
+        "reference-testdata-oddrate.mseed3": "d8f68ede6dab1dbf7adef2f430a6db62e1707587d831130ea27395d47a2f5dfd",
+        "testdata-unapplied-timecorrection.mseed2": "f8d2b5b3919e385aaabb0ee17c7ca59c0985405ef39888fbcb9dc4e8c4d0f310",
+    }.items()
+}
+
+
+def acquire(cache: Path, files=FILES) -> Path:
     cache.mkdir(parents=True, exist_ok=True)
-    for name, (url, digest) in FILES.items():
+    for name, (url, digest) in files.items():
         dest = cache / name
         if not dest.exists():
             station = Path(__file__).parent / "data" / name

@@ -26,9 +26,7 @@ pub fn decode(
   sample_count : Int32,
   little_endian~ : Bool = false,
 ) -> Array[Int32] raise CodecError {
-  let samples = []
-  integrate(encoding, payload, sample_count, little_endian, Some(samples))
-  samples
+  integrate(encoding, payload, sample_count, 0, sample_count, little_endian)
 }
 
 ///|
@@ -40,7 +38,33 @@ pub fn verify(
   sample_count : Int32,
   little_endian~ : Bool = false,
 ) -> Unit raise CodecError {
-  integrate(encoding, payload, sample_count, little_endian, None)
+  ignore(integrate(encoding, payload, sample_count, 0, 0, little_endian))
+}
+
+///|
+/// Retain only indices in `[start, end)`. The full record must have the
+/// declared frame capacity and integrate through Xn, even for an empty range.
+/// Invalid bounds raise `SampleRangeError`. Invalid Steim data raises `CodecError`.
+pub fn decode_range(
+  encoding : Encoding,
+  payload : Bytes,
+  sample_count : Int32,
+  start : Int32,
+  end : Int32,
+  little_endian~ : Bool = false,
+) -> Array[Int32] raise {
+  guard start >= 0 && start <= end && end <= sample_count else {
+    validate_sample_count(sample_count)
+    raise InvalidSampleRange(start, end, sample_count)
+  }
+  integrate(encoding, payload, sample_count, start, end, little_endian)
+}
+
+///|
+fn validate_sample_count(count : Int32) -> Unit raise CodecError {
+  if count < 0 || count > MaxSamples {
+    raise InvalidSampleCount(count)
+  }
 }
 
 ///|
@@ -48,17 +72,16 @@ fn integrate(
   encoding : Encoding,
   payload : Bytes,
   sample_count : Int32,
+  start : Int32,
+  end : Int32,
   little_endian : Bool,
-  samples : Array[Int32]?,
-) -> Unit raise CodecError {
-  if sample_count < 0 || sample_count > MaxSamples {
-    raise InvalidSampleCount(sample_count)
-  }
+) -> Array[Int32] raise CodecError {
+  validate_sample_count(sample_count)
   if payload.length() % 64 != 0 || (sample_count > 0 && payload.is_empty()) {
     raise InvalidPayloadLength(payload.length())
   }
   if sample_count == 0 {
-    return
+    return []
   }
   let frames = payload.length() / 64
   let max_lanes = if encoding is Steim1 { 4 } else { 7 }
@@ -66,6 +89,7 @@ fn integrate(
   if frames < (min_words + 16) / 15 {
     raise InvalidSampleCount(sample_count)
   }
+  let samples = Array::make(end - start, 0)
   let mut current = read_word(payload, 4, little_endian)
   let reverse = read_word(payload, 8, little_endian)
   let mut found = 0
@@ -113,15 +137,15 @@ fn integrate(
           // SEED integrates signed 32-bit values, including wrap at the rails.
           current = current + difference
         }
-        if samples is Some(output) {
-          output.push(current)
+        if found < end && found >= start {
+          samples[found - start] = current
         }
         found += 1
         if found == sample_count {
           if current != reverse {
             raise ReverseConstantMismatch(reverse, current)
           }
-          return
+          return samples
         }
       }
     }

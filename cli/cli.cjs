@@ -12,24 +12,32 @@ const RECORD_LIMIT = 16 * 1024 * 1024;
 const LITTLE_ENDIAN = endianness() === 'LE';
 const HELP = `Usage: steimpack COMMAND [INPUT [OUTPUT]] [options]
 
-  inspect   Print one JSON object per miniSEED record, including byte offset and UTC start
-  timeline  Print per-source gaps, overlaps, rate changes and unassessed records as JSON Lines
-  decode    Write signed little-endian 32-bit samples in input record order
-  encode    Encode signed little-endian 32-bit samples as miniSEED 3
-  repack    Convert each input record to one or more miniSEED 3 records
+  inspect       Print one JSON object per miniSEED record, including byte offset and UTC start
+  timeline      Print per-source gaps, overlaps, rate changes and unassessed records as JSON Lines
+  availability  Print final per-source time spans as JSON Lines
+  select        Copy complete matching miniSEED records byte-for-byte in input order
+  decode        Write matching signed little-endian 32-bit samples in input record order
+  encode        Encode signed little-endian 32-bit samples as miniSEED 3
+  repack        Convert each input record to one or more miniSEED 3 records
 
   -o, --output PATH     Write to PATH. Omitted paths and - use standard input or output.
   --sid ID              Set the encode source ID or select an exact input ID (repeatable on reads)
   --start TIMESTAMP     UTC start in years 0001..9999, e.g. 2024-02-29T23:59:59.123456789Z
+  --from TIMESTAMP      Inclusive UTC sample time for select and decode (same format as --start)
+  --until TIMESTAMP     Exclusive UTC sample time for select and decode (same format as --start)
   --rate HZ             Positive sample rate for encode
   --encoding FORMAT     steim1 or steim2 for encode and repack (default steim2)
   --frames N            Maximum 64-byte frames per output record, 1..65536 (default 63)
-  --tolerance-ns N      Ignore timeline deviations of up to N nanoseconds (nonnegative integer, default 0)
+  --tolerance-ns N      Ignore timeline deviations or bridge availability gaps up to N ns (default 0)
   -h, --help            Show this help
 
 Encode requires --sid (e.g. FDSN:XX_TEST__B_H_Z), --start and --rate. Empty sample input produces an empty stream.
+Decode clips the samples to the requested window. Select copies the entire record when any sample
+falls inside the window. For a header-only record, select tests its UTC start. Either bound may be omitted.
 Timeline compares records in input order within each source. Each event includes the record's UTC start
 and input byte offset. The last line summarizes the selected records.
+Availability merges coverage after the last record and sorts spans by source ID and start. Each span
+reports coveredNs and bridgedNs as decimal strings. A summary follows the final span.
 Repack preserves source record boundaries. On splits, FDSN.Sequence stays on the first
 fragment and FDSN.DataQuality and FDSN.Time.Quality follow each fragment. Other extra
 headers require a single output record. Unmapped legacy blockettes prevent repacking.
@@ -40,13 +48,13 @@ function monthLengths(year) {
   return [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 }
 
-function parseStart(value) {
+function parseStart(value, option) {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?Z$/.exec(value);
-  if (!match) throw new Error('--start needs a UTC timestamp such as 2024-02-29T23:59:59.123456789Z');
+  if (!match) throw new Error(`${option} needs a UTC timestamp such as 2024-02-29T23:59:59.123456789Z`);
   const [year, month, date, hour, minute, second] = match.slice(1, 7).map(Number);
   const months = monthLengths(year);
   if (year < 1 || month < 1 || month > 12 || date < 1 || date > months[month - 1] || hour > 23 || minute > 59 || second > 60) {
-    throw new Error(`invalid calendar date or time in --start ${value}`);
+    throw new Error(`invalid calendar date or time in ${option} ${value}`);
   }
   const day = date + months.slice(0, month - 1).reduce((sum, days) => sum + days, 0);
   return { year, day, hour, minute, second, nanosecond: Number((match[7] || '').padEnd(9, '0')) };
@@ -65,10 +73,10 @@ function formatStart(header) {
   return `${year}-${two(month + 1)}-${two(day)}T${two(header.hour)}:${two(header.minute)}:${two(header.second)}.${String(header.nanosecond).padStart(9, '0')}Z`;
 }
 
-function optionsFor(argv) {
+function optionsFor(argv, core) {
   const [command, ...args] = argv;
   if (!command || command === '--help' || command === '-h') return { help: true };
-  if (!['inspect', 'timeline', 'decode', 'encode', 'repack'].includes(command)) throw new Error(`unknown command ${command} (see --help)`);
+  if (!['inspect', 'timeline', 'availability', 'select', 'decode', 'encode', 'repack'].includes(command)) throw new Error(`unknown command ${command} (see --help)`);
   const options = {
     help: { type: 'boolean', short: 'h' },
     output: { type: 'string', short: 'o' },
@@ -81,7 +89,10 @@ function optionsFor(argv) {
   if (command === 'encode') {
     for (const key of ['start', 'rate']) options[key] = { type: 'string' };
   }
-  if (command === 'timeline') options['tolerance-ns'] = { type: 'string', default: '0' };
+  if (command === 'decode' || command === 'select') {
+    for (const key of ['from', 'until']) options[key] = { type: 'string', multiple: true };
+  }
+  if (command === 'timeline' || command === 'availability') options['tolerance-ns'] = { type: 'string', default: '0' };
   const { values, positionals } = parseArgs({ args, options, allowPositionals: true });
   if (values.help) return { help: true };
   if (positionals.length > 2) throw new Error('expected at most an input and an output path');
@@ -92,7 +103,22 @@ function optionsFor(argv) {
     throw new Error('--sid requires 1 to 255 printable ASCII bytes');
   }
   if (command !== 'encode' && sourceIds.length) parsed.sourceIds = new Set(sourceIds);
-  if (command === 'timeline') {
+  // Without an ID filter, select validates even an unbounded raw copy through the window reader.
+  if (values.from || values.until || (command === 'select' && !parsed.sourceIds)) {
+    const bound = key => {
+      if (!values[key]) return '';
+      if (values[key].length !== 1) throw new Error(`--${key} specified more than once`);
+      return JSON.stringify(parseStart(values[key][0], `--${key}`));
+    };
+    const from = bound('from');
+    const until = bound('until');
+    try {
+      parsed.window = core.createWindow(from, until);
+    } catch (error) {
+      throw new Error(`invalid --from/--until window: ${error.message}`, { cause: error });
+    }
+  }
+  if (values['tolerance-ns'] !== undefined) {
     const text = values['tolerance-ns'];
     parsed.toleranceNs = Number(text);
     if (!/^\d+$/.test(text) || !Number.isSafeInteger(parsed.toleranceNs)) {
@@ -106,7 +132,7 @@ function optionsFor(argv) {
     if (!/^\d+$/.test(values.frames) || parsed.frames < 1 || parsed.frames > 65536) throw new Error('--frames must be an integer from 1 to 65536');
   }
   if (command === 'encode') {
-    const start = parseStart(values.start);
+    const start = parseStart(values.start, '--start');
     const rate = Number(values.rate);
     if (!Number.isFinite(rate) || rate <= 0) throw new Error('--rate requires a positive finite sample rate in Hz');
     parsed.header = JSON.stringify({ version: 3, encoding: parsed.encoding, sampleCount: 0, sourceId: values.sid,
@@ -280,6 +306,36 @@ async function* timeline(records, toleranceNs, core) {
   yield `${JSON.stringify(summary)}\n`;
 }
 
+async function* availability(records, toleranceNs, core) {
+  const state = core.createAvailability(toleranceNs);
+  const summary = { kind: 'summary', records: 0, coveredSources: 0, spans: 0, unassessed: 0 };
+  for await (const { bytes, offset, header } of records) {
+    try {
+      const diagnostic = core.availabilityStepAt(state, bytes, offset);
+      summary.records++;
+      if (diagnostic) {
+        const start = formatStart(header ?? JSON.parse(core.headerJson(bytes)));
+        summary.unassessed++;
+        yield `${JSON.stringify({ ...JSON.parse(diagnostic), offset, start })}\n`;
+      }
+    } catch (error) { throw recordError(offset, error); }
+  }
+  const cursor = core.availabilityReport(state);
+  let lastSource;
+  for (let line = core.availabilityReportNext(cursor); line; line = core.availabilityReportNext(cursor)) {
+    const { kind, sourceId } = JSON.parse(line);
+    if (kind === 'unassessed') {
+      summary.unassessed++;
+    } else {
+      if (sourceId !== lastSource) summary.coveredSources++;
+      lastSource = sourceId;
+      summary.spans++;
+    }
+    yield `${line}\n`;
+  }
+  yield `${JSON.stringify(summary)}\n`;
+}
+
 async function* convert(input, options, core) {
   let records = readRecords(input, core.recordLength);
   if (options.sourceIds || options.command === 'inspect' || options.command === 'repack') {
@@ -289,10 +345,19 @@ async function* convert(input, options, core) {
     yield* timeline(records, options.toleranceNs, core);
     return;
   }
+  if (options.command === 'availability') {
+    yield* availability(records, options.toleranceNs, core);
+    return;
+  }
   for await (const { bytes, offset, base, header } of records) {
     try {
+      if (options.command === 'select') {
+        if (!options.window || core.windowContainsRecord(options.window, bytes)) yield bytes;
+        continue;
+      }
       if (options.command === 'decode') {
-        yield* samplesToLE(core.unpack(bytes));
+        const samples = options.window ? core.windowSamples(options.window, bytes) : core.unpack(bytes);
+        yield* samplesToLE(samples);
         continue;
       }
       if (options.command === 'inspect') {
@@ -392,7 +457,7 @@ async function writeStdout(chunks, stdout) {
 }
 
 async function runCli(argv, core, io = process) {
-  const options = optionsFor(argv);
+  const options = optionsFor(argv, core);
   if (options.help) {
     await writeStdout([HELP], io.stdout);
     return;

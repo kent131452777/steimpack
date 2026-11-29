@@ -23,3 +23,9 @@ pub impl Show for CodecError with fn output(self, logger) {
 
 ///|
 pub extend CodecError with Show::{to_string}
+
+///|
+pub impl Show for SampleRangeError with fn output(self, logger) {
+  let InvalidSampleRange(start, end, count) = self
+  logger <+ "invalid sample range [\{start}, \{end}) for \{count} samples"
+}

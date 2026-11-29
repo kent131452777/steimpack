@@ -89,30 +89,11 @@ fn Tracker::unassessed(
 pub fn Tracker::step(self : Tracker, record : @mseed.Record) -> Array[Event] {
   let header = record.header
   let id = header.source_id
-  if record.sample_count == 0 &&
-    record.payload.is_empty() &&
-    (record.version == 2 || (record.encoding == 0 && header.rate == 0.0)) {
-    return []
-  }
-  if record.sample_count <= 0 {
-    return self.unassessed(id, "sample count is unknown")
-  }
-  if header.rate == 0.0 || !header.rate.is_finite() {
-    return self.unassessed(id, "sample rate is zero or nonfinite")
-  }
-  let time : @wave.SampleTime = {
-    year: header.year,
-    day: header.day,
-    hour: header.hour,
-    minute: header.minute,
-    second: header.second,
-    nanosecond: header.nanosecond,
-  }
-  let end = @wave.time_at(time, header.rate, record.sample_count.to_int64()) catch {
+  let found = record_interval(record) catch {
     @wave.InvalidWaveform(reason) => return self.unassessed(id, reason)
   }
-  let start = stamp(time)
-  let finish = stamp(end)
+  guard found is Some(interval) else { return [] }
+  let start = interval.start
   let coverage = self.sources.get_or_init(id, fn() {
     { candidates: [], leap_minutes: [], last_rate: header.rate, }
   })
@@ -132,16 +113,9 @@ pub fn Tracker::step(self : Tracker, record : @mseed.Record) -> Array[Event] {
     )
   }
   coverage.last_rate = header.rate
-  // Both ends use the leap count at the start, keeping count/rate as the exact
-  // physical duration. time_at carries an explicit starting :60 into :00.
-  let start_leap = if start.second == 60 && finish.minute > start.minute {
-    1L
-  } else {
-    0L
-  }
   coverage.include_end({
     start_minute: start.minute,
-    end_ns: instant_ns(finish, prior_leaps + start_leap),
+    end_ns: interval.end_ns(prior_leaps),
   })
   events
 }

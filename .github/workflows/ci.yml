@@ -48,7 +48,7 @@ jobs:
       - run: git diff --exit-code -- "*.mbti"
       - run: moon build bridge --target js --release --deny-warn
       - run: node tools/bundle-cli.cjs _build/js/release/build/bridge/bridge.js dist/steimpack.cjs
-      - run: node --test tests/cli.test.cjs tests/cli.integration.test.cjs tests/linux-files.test.cjs tests/stream-selection.test.cjs
+      - run: node --test tests/cli.test.cjs tests/cli.integration.test.cjs tests/linux-files.test.cjs tests/stream-selection.test.cjs tests/archive-queries.test.cjs
       - run: python -m pip install -r tests/requirements.txt
       - uses: actions/cache@v4
         with:
@@ -58,6 +58,9 @@ jobs:
       - name: Compare mixed-version station selection and timeline against libmseed
         shell: bash
         run: python tests/stations.py > _build/stations.json
+      - name: Compare UTC windows, final coverage and legacy annotations against libmseed
+        shell: bash
+        run: python tests/archive_queries.py > _build/archive-queries.json
       - name: Verify one million samples per encoding
         shell: bash
         run: python tests/scale.py > _build/scale.json
@@ -68,4 +71,5 @@ jobs:
             _build/interop.json
             _build/scale.json
             _build/stations.json
+            _build/archive-queries.json
             dist/steimpack.cjs

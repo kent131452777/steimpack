@@ -153,6 +153,16 @@ class NativeCheck(unittest.TestCase):
         struct.pack_into("<I", prefix, 36, 16 * 1024 * 1024)
         self.failure(without_eof(prefix), 0, r"16 MiB")
 
+    def test_minimum_legacy_record_before_a_larger_record(self):
+        station = STATION.read_bytes()
+        small = bytearray(station[:128])
+        struct.pack_into(">H", small, 30, 16)
+        small[52] = 3  # 16 big-endian int32 samples fill the 64-byte data section.
+        small[54] = 7  # 128-byte physical record.
+        struct.pack_into(">16i", small, 64, *range(-8, 8))
+        self.summary(fragmented([small[:54], small[54:64], small[64:] + station]), 16, 6016, len(small) + len(station))
+        self.failure(invoke(data=small + b"MS!"), len(small), r"(?i)format version")
+
     def test_late_legacy_length_and_maximum_size(self):
         station = STATION.read_bytes()
         late = bytearray(512)

@@ -20,4 +20,10 @@ pub(all) suberror CodecError {
 }
 
 ///|
+/// Bounds supplied to the clipped decoder must be within the declared count.
+pub(all) suberror SampleRangeError {
+  InvalidSampleRange(Int32, Int32, Int32)
+}
+
+///|
 const MaxSamples = 16777216

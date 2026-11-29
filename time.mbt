@@ -1,6 +1,6 @@
 ///|
 /// UTC start time with a one-based ordinal day and a nanosecond fraction.
-#derive(Eq)
+#derive(Eq, Compare)
 pub(all) struct SampleTime {
   year : Int32
   day : Int32
@@ -8,6 +8,19 @@ pub(all) struct SampleTime {
   minute : Int32
   second : Int32
   nanosecond : Int32
+}
+
+///|
+/// Read the record start without changing its civil-time fields.
+pub fn SampleTime::from_header(header : @mseed.Header) -> SampleTime {
+  {
+    year: header.year,
+    day: header.day,
+    hour: header.hour,
+    minute: header.minute,
+    second: header.second,
+    nanosecond: header.nanosecond,
+  }
 }
 
 ///|
@@ -28,7 +41,17 @@ fn before_year(year : Int32) -> Int32 {
 }
 
 ///|
-fn elapsed(rate : Double, offset : Int64) -> (Int64, Int32) raise WaveformError {
+priv enum SampleDuration {
+  // Common integer-hertz clocks fit in seconds with a nanosecond fraction.
+  Seconds(Int64, Int32)
+  Nanoseconds(@bigint.BigInt)
+}
+
+///|
+fn sample_duration(
+  rate : Double,
+  offset : Int64,
+) -> SampleDuration raise WaveformError {
   guard offset >= 0L && rate.is_finite() && rate != 0.0 else {
     raise InvalidWaveform(
       "sample offset must be nonnegative and sample rate finite and nonzero",
@@ -36,7 +59,10 @@ fn elapsed(rate : Double, offset : Int64) -> (Int64, Int32) raise WaveformError 
   }
   if rate >= 1.0 && rate <= 1000000000.0 && rate == rate.trunc() {
     let hz = rate.to_int64()
-    return (offset / hz, ((offset % hz * 1000000000L + hz / 2L) / hz).to_int())
+    return Seconds(
+      offset / hz,
+      ((offset % hz * 1000000000L + hz / 2L) / hz).to_int(),
+    )
   }
   // The binary64 magnitude is significand * 2^power. Subnormals have no
   // implicit leading bit and share the exponent of the smallest normal.
@@ -57,12 +83,56 @@ fn elapsed(rate : Double, offset : Int64) -> (Int64, Int32) raise WaveformError 
   } else {
     (ticks * rate_numerator, rate_denominator)
   }
-  let nanoseconds = (numerator + (denominator >> 1)) / denominator
+  Nanoseconds((numerator + (denominator >> 1)) / denominator)
+}
+
+///|
+/// Exact physical duration of a nonnegative number of sample intervals,
+/// rounded to the nearest nanosecond. Positive rates are hertz and negative
+/// rates are seconds per sample. The duration is independent of civil dates.
+pub fn sample_duration_ns(
+  rate : Double,
+  offset : Int64,
+) -> @bigint.BigInt raise WaveformError {
+  match sample_duration(rate, offset) {
+    Seconds(s, ns) =>
+      @bigint.BigInt::from_int64(s) * 1000000000N + @bigint.BigInt::from_int(ns)
+    Nanoseconds(ns) => ns
+  }
+}
+
+///|
+fn elapsed(rate : Double, offset : Int64) -> (Int64, Int32) raise WaveformError {
+  let nanoseconds = match sample_duration(rate, offset) {
+    Seconds(s, ns) => return (s, ns)
+    Nanoseconds(ns) => ns
+  }
   let seconds = nanoseconds / 1000000000N
   guard seconds <= 316000000000N else {
     raise InvalidWaveform("sample timestamp exceeds the calendar range")
   }
   (seconds.to_int64(), (nanoseconds % 1000000000N).to_int())
+}
+
+///|
+/// Check the Gregorian ordinal date, UTC clock fields and nanosecond fraction.
+pub fn SampleTime::validate(self : SampleTime) -> Unit raise WaveformError {
+  guard self.year >= 1 &&
+    self.year <= 9999 &&
+    self.day >= 1 &&
+    self.day <= before_year(self.year + 1) - before_year(self.year) &&
+    self.hour >= 0 &&
+    self.hour < 24 &&
+    self.minute >= 0 &&
+    self.minute < 60 &&
+    self.second >= 0 &&
+    self.second <= 60 &&
+    self.nanosecond >= 0 &&
+    self.nanosecond < 1000000000 else {
+    raise InvalidWaveform(
+      "invalid UTC sample time (supported years 1 through 9999)",
+    )
+  }
 }
 
 ///|
@@ -74,22 +144,7 @@ pub fn time_at(
   rate : Double,
   offset : Int64,
 ) -> SampleTime raise WaveformError {
-  guard start.year >= 1 &&
-    start.year <= 9999 &&
-    start.day >= 1 &&
-    start.day <= before_year(start.year + 1) - before_year(start.year) &&
-    start.hour >= 0 &&
-    start.hour < 24 &&
-    start.minute >= 0 &&
-    start.minute < 60 &&
-    start.second >= 0 &&
-    start.second <= 60 &&
-    start.nanosecond >= 0 &&
-    start.nanosecond < 1000000000 else {
-    raise InvalidWaveform(
-      "invalid UTC sample time (supported years 1 through 9999)",
-    )
-  }
+  start.validate()
   let (whole, fraction) = elapsed(rate, offset)
   guard whole <= 316000000000L else {
     raise InvalidWaveform("sample timestamp exceeds year 9999")

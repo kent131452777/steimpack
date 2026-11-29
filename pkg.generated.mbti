@@ -4,6 +4,7 @@ package "kent131452777/steimpack"
 import {
   "kent131452777/steimpack/codec",
   "kent131452777/steimpack/mseed",
+  "moonbitlang/core/bigint",
 }
 
 // Values
@@ -11,7 +12,11 @@ pub fn advance_header(@mseed.Header, Int64) -> @mseed.Header raise WaveformError
 
 pub fn pack_record(@mseed.Header, @codec.Encoding, ArrayView[Int32], max_frames~ : Int32) -> (Bytes, Int32) raise WaveformError
 
+pub fn sample_duration_ns(Double, Int64) -> @bigint.BigInt raise WaveformError
+
 pub fn samples(@mseed.Record) -> Array[Int32] raise WaveformError
+
+pub fn samples_range(@mseed.Record, Int32, Int32) -> Array[Int32] raise WaveformError
 
 pub fn time_at(SampleTime, Double, Int64) -> SampleTime raise WaveformError
 
@@ -24,7 +29,7 @@ pub(all) suberror WaveformError {
 pub impl Show for WaveformError
 
 // Types and methods
-#derive(Eq)
+#derive(Compare, Eq)
 pub(all) struct SampleTime {
   year : Int32
   day : Int32
@@ -33,6 +38,13 @@ pub(all) struct SampleTime {
   second : Int32
   nanosecond : Int32
 }
+pub fn SampleTime::from_header(@mseed.Header) -> Self
+pub fn SampleTime::validate(Self) -> Unit raise WaveformError
+
+type TimeWindow
+pub fn TimeWindow::contains_record(Self, @mseed.Record) -> Bool raise WaveformError
+pub fn TimeWindow::indices(Self, @mseed.Record) -> (Int32, Int32) raise WaveformError
+pub fn TimeWindow::new(from? : SampleTime, until? : SampleTime) -> Self raise WaveformError
 
 // Type aliases
 
