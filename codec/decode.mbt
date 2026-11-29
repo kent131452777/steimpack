@@ -26,6 +26,31 @@ pub fn decode(
   sample_count : Int32,
   little_endian~ : Bool = false,
 ) -> Array[Int32] raise CodecError {
+  let samples = []
+  integrate(encoding, payload, sample_count, little_endian, Some(samples))
+  samples
+}
+
+///|
+/// Validate the packed differences and Xn using the same rules as `decode`,
+/// keeping only the running sample value and count.
+pub fn verify(
+  encoding : Encoding,
+  payload : Bytes,
+  sample_count : Int32,
+  little_endian~ : Bool = false,
+) -> Unit raise CodecError {
+  integrate(encoding, payload, sample_count, little_endian, None)
+}
+
+///|
+fn integrate(
+  encoding : Encoding,
+  payload : Bytes,
+  sample_count : Int32,
+  little_endian : Bool,
+  samples : Array[Int32]?,
+) -> Unit raise CodecError {
   if sample_count < 0 || sample_count > MaxSamples {
     raise InvalidSampleCount(sample_count)
   }
@@ -33,7 +58,7 @@ pub fn decode(
     raise InvalidPayloadLength(payload.length())
   }
   if sample_count == 0 {
-    return []
+    return
   }
   let frames = payload.length() / 64
   let max_lanes = if encoding is Steim1 { 4 } else { 7 }
@@ -43,7 +68,7 @@ pub fn decode(
   }
   let mut current = read_word(payload, 4, little_endian)
   let reverse = read_word(payload, 8, little_endian)
-  let samples : Array[Int32] = []
+  let mut found = 0
   for frame in 0..<frames {
     let offset = frame * 64
     let control = read_word(payload, offset, little_endian)
@@ -82,21 +107,24 @@ pub fn decode(
         _ => raise ReservedSteim2Mode(frame, slot, code, dnib)
       }
       for lane in 0..<lanes {
-        if !samples.is_empty() {
+        if found > 0 {
           let field = word >> ((lanes - 1 - lane) * width)
           let difference = field << (32 - width) >> (32 - width)
           // SEED integrates signed 32-bit values, including wrap at the rails.
           current = current + difference
         }
-        samples.push(current)
-        if samples.length() == sample_count {
+        if samples is Some(output) {
+          output.push(current)
+        }
+        found += 1
+        if found == sample_count {
           if current != reverse {
             raise ReverseConstantMismatch(reverse, current)
           }
-          return samples
+          return
         }
       }
     }
   }
-  raise TooFewDifferences(sample_count, samples.length())
+  raise TooFewDifferences(sample_count, found)
 }
