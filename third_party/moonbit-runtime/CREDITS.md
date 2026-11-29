@@ -6,7 +6,7 @@ This project uses and redistributes the following third-party software component
   Optionally used to optimize the generated WebAssembly
 - **tcc** (Tiny C Compiler) — GNU Lesser General Public License v2.1
   Optionally used for faster build and execution
-- **simdutf** — MIT License 
+- **simdutf** — MIT License
   Optionally used for faster utf decoding/encoding
 
 ## Licenses
@@ -27,7 +27,7 @@ distributed under the License is distributed on an "AS IS" BASIS,
 WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
- 
+
 - tcc https://www.bellard.org/tcc/ https://github.com/TinyCC/tinycc/tree/b3381269d78b201bb9b9b427f830cde357de6d45
 
 Copyright (c) 2001-2018 Fabrice Bellard

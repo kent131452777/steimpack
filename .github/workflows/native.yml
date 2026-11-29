@@ -43,7 +43,7 @@ jobs:
           readelf -h _build/package/steimcheck | grep -iF '${{ matrix.machine }}'
           ldd _build/package/steimcheck
           python3 tests/native_check.py _build/package/steimcheck -v
-      - name: Stream 120 MiB of waveforms and check the offset past 4 GiB
+      - name: Check waveform memory use, a 120 MiB stream and a corrupt offset past 4 GiB
         run: python3 tests/native_scale.py _build/package/steimcheck | tee "_build/artifacts/native-scale-${{ matrix.arch }}.json"
       - name: Package the tested executable and redistribution notices
         run: |
