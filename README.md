@@ -43,13 +43,19 @@ node steimpack.cjs timeline stations.mseed
 node steimpack.cjs decode stations.mseed --sid FDSN:IU_COLA_00_B_H_Z -o cola.i32
 ```
 
+在 Windows 命令提示符中，可以用下面的二进制复制命令生成同一份输入文件。后续 `node` 命令也可直接在 PowerShell 运行，`-o` 会按原始字节写出结果。
+
+```bat
+copy /b tests\data\station.mseed+tests\data\cola.mseed stations.mseed
+```
+
 样本中 College 有三处 1 微秒的时间偏差。`--tolerance-ns 1000` 可忽略含边界在内的这类偏差。事件给出源标识、当前记录的 UTC 起点与原始字节偏移。间断和重叠的 `deltaNs` 分别为正数和负数，以十进制字符串保留精度。最后一行汇总本次扫描。
 
 **提取事件窗口。** 下列命令从 Albuquerque 通道截取 06:32:00 至 06:32:10 UTC 的 200 个采样。起点包含在内，终点排除。`decode` 可直接输出供 NumPy 使用的小端 int32。`select` 复制含有任一命中采样的整条原始记录，保留字节序、校验和及附加信息，也适用于浮点波形。两条命令都支持只给一个时间边界。
 
 ```sh
-node steimpack.cjs decode stations.mseed --sid FDSN:IU_ANMO_00_B_H_Z --from 2010-02-27T06:32:00Z --until 2010-02-27T06:32:10Z -o event.i32
-node steimpack.cjs select stations.mseed --sid FDSN:IU_ANMO_00_B_H_Z --from 2010-02-27T06:32:00Z --until 2010-02-27T06:32:10Z -o original-records.mseed
+node steimpack.cjs decode tests/data/station.mseed --from 2010-02-27T06:32:00Z --until 2010-02-27T06:32:10Z -o event.i32
+node steimpack.cjs select tests/data/station.mseed --from 2010-02-27T06:32:00Z --until 2010-02-27T06:32:10Z -o original-records.mseed
 ```
 
 **盘点回补后的覆盖时段。** `availability` 读完整份档案后按来源和时间输出区间。重复记录只计一次，晚到的记录可以填平缺口。College 样本在 1 微秒容差下合为一个区间，实际覆盖 299.999999 秒，合并时跨过的两个缺口共计 2 微秒。程序分别写入 `coveredNs` 和 `bridgedNs`。
