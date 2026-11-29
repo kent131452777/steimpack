@@ -1,0 +1,6 @@
+import {
+  "kent131452777/steimpack" @wave,
+  "kent131452777/steimpack/mseed",
+  "moonbitlang/core/bigint",
+  "moonbitlang/core/debug",
+}

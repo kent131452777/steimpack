@@ -13,19 +13,23 @@ const LITTLE_ENDIAN = endianness() === 'LE';
 const HELP = `Usage: steimpack COMMAND [INPUT [OUTPUT]] [options]
 
   inspect   Print one JSON object per miniSEED record, including byte offset and UTC start
+  timeline  Print per-source gaps, overlaps, rate changes and unassessed records as JSON Lines
   decode    Write signed little-endian 32-bit samples in input record order
   encode    Encode signed little-endian 32-bit samples as miniSEED 3
   repack    Convert each input record to one or more miniSEED 3 records
 
   -o, --output PATH     Write to PATH. Omitted paths and - use standard input or output.
-  --sid ID              Source identifier for encode, e.g. FDSN:XX_TEST__B_H_Z
+  --sid ID              Set the encode source ID or select an exact input ID (repeatable on reads)
   --start TIMESTAMP     UTC start in years 0001..9999, e.g. 2024-02-29T23:59:59.123456789Z
   --rate HZ             Positive sample rate for encode
   --encoding FORMAT     steim1 or steim2 for encode and repack (default steim2)
   --frames N            Maximum 64-byte frames per output record, 1..65536 (default 63)
+  --tolerance-ns N      Ignore timeline deviations of up to N nanoseconds (nonnegative integer, default 0)
   -h, --help            Show this help
 
-Encode requires --sid, --start and --rate. Empty sample input produces an empty stream.
+Encode requires --sid (e.g. FDSN:XX_TEST__B_H_Z), --start and --rate. Empty sample input produces an empty stream.
+Timeline compares records in input order within each source. Each event includes the record's UTC start
+and input byte offset. The last line summarizes the selected records.
 Repack preserves source record boundaries. On splits, FDSN.Sequence stays on the first
 fragment and FDSN.DataQuality and FDSN.Time.Quality follow each fragment. Other extra
 headers require a single output record. Unmapped legacy blockettes prevent repacking.
@@ -64,20 +68,37 @@ function formatStart(header) {
 function optionsFor(argv) {
   const [command, ...args] = argv;
   if (!command || command === '--help' || command === '-h') return { help: true };
-  if (!['inspect', 'decode', 'encode', 'repack'].includes(command)) throw new Error(`unknown command ${command} (see --help)`);
-  const options = { help: { type: 'boolean', short: 'h' }, output: { type: 'string', short: 'o' } };
+  if (!['inspect', 'timeline', 'decode', 'encode', 'repack'].includes(command)) throw new Error(`unknown command ${command} (see --help)`);
+  const options = {
+    help: { type: 'boolean', short: 'h' },
+    output: { type: 'string', short: 'o' },
+    sid: { type: 'string', multiple: command !== 'encode' },
+  };
   if (command === 'encode' || command === 'repack') {
     options.encoding = { type: 'string', default: 'steim2' };
     options.frames = { type: 'string', default: '63' };
   }
   if (command === 'encode') {
-    for (const key of ['sid', 'start', 'rate']) options[key] = { type: 'string' };
+    for (const key of ['start', 'rate']) options[key] = { type: 'string' };
   }
+  if (command === 'timeline') options['tolerance-ns'] = { type: 'string', default: '0' };
   const { values, positionals } = parseArgs({ args, options, allowPositionals: true });
   if (values.help) return { help: true };
   if (positionals.length > 2) throw new Error('expected at most an input and an output path');
   if (positionals.length === 2 && values.output !== undefined) throw new Error('output path specified twice');
   const parsed = { command, input: positionals[0] ?? '-', output: values.output ?? positionals[1] ?? '-' };
+  const sourceIds = command === 'encode' ? [values.sid] : values.sid ?? [];
+  if (sourceIds.some(id => typeof id !== 'string' || !/^[\x20-\x7e]{1,255}$/.test(id))) {
+    throw new Error('--sid requires 1 to 255 printable ASCII bytes');
+  }
+  if (command !== 'encode' && sourceIds.length) parsed.sourceIds = new Set(sourceIds);
+  if (command === 'timeline') {
+    const text = values['tolerance-ns'];
+    parsed.toleranceNs = Number(text);
+    if (!/^\d+$/.test(text) || !Number.isSafeInteger(parsed.toleranceNs)) {
+      throw new Error('--tolerance-ns requires a nonnegative safe integer');
+    }
+  }
   if (values.encoding !== undefined) {
     if (values.encoding !== 'steim1' && values.encoding !== 'steim2') throw new Error('--encoding must be steim1 or steim2');
     parsed.encoding = values.encoding === 'steim1' ? 10 : 11;
@@ -85,7 +106,6 @@ function optionsFor(argv) {
     if (!/^\d+$/.test(values.frames) || parsed.frames < 1 || parsed.frames > 65536) throw new Error('--frames must be an integer from 1 to 65536');
   }
   if (command === 'encode') {
-    if (!values.sid || !/^[\x20-\x7e]{1,255}$/.test(values.sid)) throw new Error('--sid requires 1 to 255 printable ASCII bytes');
     const start = parseStart(values.start);
     const rate = Number(values.rate);
     if (!Number.isFinite(rate) || rate <= 0) throw new Error('--rate requires a positive finite sample rate in Hz');
@@ -230,15 +250,51 @@ async function* encode(input, options, core) {
   yield* packSamples(samplesFromLE(window.subarray(0, used)), options, core, options.header, total, false);
 }
 
+async function* recordsWithHeaders(records, sourceIds, core) {
+  for await (const { bytes, offset } of records) {
+    let base, header;
+    try {
+      base = core.headerJson(bytes);
+      header = JSON.parse(base);
+    } catch (error) { throw recordError(offset, error); }
+    if (!sourceIds || sourceIds.has(header.sourceId)) yield { bytes, offset, base, header };
+  }
+}
+
+async function* timeline(records, toleranceNs, core) {
+  const tracker = core.createTimeline(toleranceNs);
+  const summary = { kind: 'summary', records: 0, gaps: 0, overlaps: 0, rateChanges: 0, unassessed: 0 };
+  const counters = { gap: 'gaps', overlap: 'overlaps', rate_change: 'rateChanges', unassessed: 'unassessed' };
+  for await (const { bytes, offset, header } of records) {
+    try {
+      const events = JSON.parse(core.timelineStep(tracker, bytes));
+      summary.records++;
+      if (events.length === 0) continue;
+      const start = formatStart(header ?? JSON.parse(core.headerJson(bytes)));
+      for (const event of events) {
+        summary[counters[event.kind]]++;
+        yield `${JSON.stringify({ ...event, offset, start })}\n`;
+      }
+    } catch (error) { throw recordError(offset, error); }
+  }
+  yield `${JSON.stringify(summary)}\n`;
+}
+
 async function* convert(input, options, core) {
-  for await (const { bytes, offset } of readRecords(input, core.recordLength)) {
+  let records = readRecords(input, core.recordLength);
+  if (options.sourceIds || options.command === 'inspect' || options.command === 'repack') {
+    records = recordsWithHeaders(records, options.sourceIds, core);
+  }
+  if (options.command === 'timeline') {
+    yield* timeline(records, options.toleranceNs, core);
+    return;
+  }
+  for await (const { bytes, offset, base, header } of records) {
     try {
       if (options.command === 'decode') {
         yield* samplesToLE(core.unpack(bytes));
         continue;
       }
-      const base = core.headerJson(bytes);
-      const header = JSON.parse(base);
       if (options.command === 'inspect') {
         yield `${JSON.stringify({ offset, length: bytes.length, start: formatStart(header), ...header })}\n`;
         continue;
@@ -277,11 +333,14 @@ async function writeFileAtomically(filename, chunks) {
   }
   if (previous && !previous.isFile()) throw new Error(`output must be a regular file: ${filename} (use - for standard output)`);
   const temp = path.join(path.dirname(target), `.steimpack-${randomUUID()}.tmp`);
-  const file = await fs.open(temp, 'wx', previous ? previous.mode & 0o777 : 0o666);
+  const mode = previous ? previous.mode & 0o777 : 0o666;
+  const file = await fs.open(temp, 'wx', mode);
   let renamed = false;
   try {
     try {
       for await (const chunk of chunks) await file.writeFile(chunk);
+      // POSIX masks the creation mode with umask. Restore the existing file's rwx bits before replacement.
+      if (previous && process.platform !== 'win32') await file.chmod(mode);
     } finally {
       await file.close();
     }

@@ -36,15 +36,7 @@ fn pcm(
   count : Int32,
   size : Int32,
   little : Bool,
-  version : Int32,
-) -> Array[Int32] raise WaveformError {
-  guard count >= 0 &&
-    count <= data.length() / size &&
-    (version == 2 || count * size == data.length()) else {
-    raise InvalidWaveform(
-      "integer payload length disagrees with the declared sample count",
-    )
-  }
+) -> Array[Int32] {
   Array::makei(count, fn(i) {
     let pos = i * size
     let mut word = 0
@@ -61,9 +53,14 @@ fn pcm(
 }
 
 ///|
-/// Decode one integer waveform record. Both byte orders are accepted for legacy
-/// input. Header-only records yield an empty series.
-pub fn samples(record : @mseed.Record) -> Array[Int32] raise WaveformError {
+priv enum SampleLayout {
+  HeaderOnly
+  Pcm(Int32)
+  Steim(@codec.Encoding)
+}
+
+///|
+fn sample_layout(record : @mseed.Record) -> SampleLayout raise WaveformError {
   if record.sample_count == 0 {
     guard record.payload.is_empty() else {
       raise InvalidWaveform(
@@ -75,31 +72,37 @@ pub fn samples(record : @mseed.Record) -> Array[Int32] raise WaveformError {
         "a header-only miniSEED 3 record must use encoding 0",
       )
     }
-    return []
+    return HeaderOnly
   }
   match record.encoding {
-    1 =>
-      pcm(
-        record.payload,
-        record.sample_count,
-        2,
-        record.little_endian,
-        record.version,
-      )
-    3 =>
-      pcm(
-        record.payload,
-        record.sample_count,
-        4,
-        record.little_endian,
-        record.version,
-      )
-    10 | 11 => {
-      let format = if record.encoding == 10 {
-        @codec.Steim1
-      } else {
-        @codec.Steim2
+    1 | 3 => {
+      let size = if record.encoding == 1 { 2 } else { 4 }
+      let count = record.sample_count
+      let length = record.payload.length()
+      guard count >= 0 &&
+        count <= length / size &&
+        (record.version == 2 || count * size == length) else {
+        raise InvalidWaveform(
+          "integer payload length disagrees with the declared sample count",
+        )
       }
+      Pcm(size)
+    }
+    10 => Steim(@codec.Steim1)
+    11 => Steim(@codec.Steim2)
+    code => raise InvalidWaveform("unsupported waveform encoding \{code}")
+  }
+}
+
+///|
+/// Decode one integer waveform record. Both byte orders are accepted for legacy
+/// input. Header-only records yield an empty series.
+pub fn samples(record : @mseed.Record) -> Array[Int32] raise WaveformError {
+  match sample_layout(record) {
+    HeaderOnly => []
+    Pcm(size) =>
+      pcm(record.payload, record.sample_count, size, record.little_endian)
+    Steim(format) =>
       @codec.decode(
         format,
         record.payload,
@@ -108,7 +111,21 @@ pub fn samples(record : @mseed.Record) -> Array[Int32] raise WaveformError {
       ) catch {
         e => raise InvalidWaveform(e.to_string())
       }
+  }
+}
+
+///|
+/// Check an integer waveform without storing decoded samples. PCM is checked
+/// against its declared count. Steim differences are integrated through Xn.
+pub fn verify_samples(record : @mseed.Record) -> Unit raise WaveformError {
+  if sample_layout(record) is Steim(format) {
+    @codec.verify(
+      format,
+      record.payload,
+      record.sample_count,
+      little_endian=record.little_endian,
+    ) catch {
+      e => raise InvalidWaveform(e.to_string())
     }
-    code => raise InvalidWaveform("unsupported waveform encoding \{code}")
   }
 }

@@ -15,6 +15,7 @@ FILES = {
     "s2.mseed3": (FDSN + "7726fd31d0dac9059dc0f31d88e44c99/reference-sinusoid-steim2.mseed3", "7ddcae1b95f18accb4641f596e9670ce50734c5b7a386fc4e3a4677f4ca21437"),
     "s2.json": (FDSN + "9bad088d31f1e86d9922d0d07539373d/reference-sinusoid-steim2.json", "825555acf6a18bbd7d6e72a5ad42910defd2b2e3b9a0e9380b8780963ba660c3"),
     "station.mseed": (STATION, "c536794e4aaac4797971371eec79ab1b07b7ee17cf236109777c7ead72fe0a55"),
+    "cola.mseed": (STATION.replace("sta=ANMO", "sta=COLA"), "5066e858a7bf932e9f2d2d58c6ddcbbea87be200c5fef47dad3b08aed3e9948f"),
 }
 for name, digest in {
     "reference-testdata-steim1.mseed2": "1b05cd8a196df414a726bf6ad692f2a4b9042e47905a64a78f9d346c624d4f0f",

@@ -19,6 +19,7 @@ fn test_words(words : ArrayView[UInt32]) -> Bytes {
 ///|
 test "Steim-1 integrates signed 8, 16 and 32 bit differences and skips d0" {
   let payload = test_words([0x01b00000, 1000, 1002, 0x63807fff, 0x80007fff, 5])
+  verify(Steim1, payload, 7)
   assert_eq(decode(Steim1, payload, 7), [1000, 872, 999, 998, -31770, 997, 1002])
 }
 
@@ -45,6 +46,7 @@ test "Steim-2 word layouts in SEED 2.4 Appendix B, figures 13 and 14" {
       0x40000029,
       packed,
     ])
+    verify(Steim2, frame, expected.length())
     assert_eq(decode(Steim2, frame, expected.length()), expected)
   }
 }
@@ -57,16 +59,20 @@ test "legacy little-endian byte and halfword lanes stay in acquisition order" {
   let bytes = test_frame(
     b"\x00\x00\x00\x01\x00\x00\x00\x00\x0a\x00\x00\x00\x00\x06\x04\x00",
   )
+  verify(Steim1, bytes, 4, little_endian=true)
+  verify(Steim2, bytes, 4, little_endian=true)
   assert_eq(decode(Steim1, bytes, 4, little_endian=true), [0, 6, 10, 10])
   assert_eq(decode(Steim2, bytes, 4, little_endian=true), [0, 6, 10, 10])
   let shorts = test_frame(
     b"\x00\x00\x80\x03\xc2\x00\x00\x00\xe8\xff\xff\xff\x07\x00\x00\x00\xac\xff\x7a\xff",
   )
+  verify(Steim1, shorts, 3, little_endian=true)
   assert_eq(decode(Steim1, shorts, 3, little_endian=true), [194, 110, -24])
   // The first packed Steim-2 word from frame 0 is a little-endian 7 x 4.
   let packed = test_frame(
     b"\x00\x00\x00\x03\x00\x00\x00\x00\xf9\xff\xff\xff\xa9\x0c\x64\x80",
   )
+  verify(Steim2, packed, 7, little_endian=true)
   assert_eq(decode(Steim2, packed, 7, little_endian=true), [
     0, 6, 10, 10, 6, 0, -7,
   ])
@@ -78,6 +84,7 @@ test "the declared count delimits unused final lanes and trailing frames" {
   // next frame contain reserved values that fall after the last sample.
   let frame = test_words([0x01c00000, 0, 3, 0x630102fe, 0xffffffff])
   let payload = frame + Bytes::make(64, b'\xff')
+  verify(Steim2, payload, 3)
   assert_eq(decode(Steim2, payload, 3), [0, 1, 3])
 }
 
@@ -85,15 +92,21 @@ test "the declared count delimits unused final lanes and trailing frames" {
 test "the first difference can follow special words in a later frame" {
   let first = test_words([0, 450, 449, 0xdeadbeef])
   let second = test_words([0x20000000, 0x04d2ffff])
+  verify(Steim1, first + second, 2)
   assert_eq(decode(Steim1, first + second, 2), [450, 449])
 }
 
 ///|
 test "header-only payloads and signed integration across the 32-bit boundary" {
+  verify(Steim2, b"", 0)
   assert_eq(decode(Steim2, b"", 0), [])
+  let unused = Bytes::make(64, b'\xff')
+  verify(Steim1, unused, 0)
+  assert_eq(decode(Steim1, unused, 0), [])
   let frame = test_words([
     0x01c00000, 0x7fffffff, 0x7fffffff, 0x0a01ff01, 0xffffffff,
   ])
+  verify(Steim1, frame, 5)
   assert_eq(decode(Steim1, frame, 5), [
     2147483647, -2147483648, 2147483647, -2147483648, 2147483647,
   ])
@@ -104,18 +117,27 @@ fn decode_error(
   encoding : Encoding,
   data : Bytes,
   count : Int32,
-) -> CodecError? {
-  try {
+) -> CodecError? raise {
+  let decoded = try {
     ignore(decode(encoding, data, count))
     None
   } catch {
     e => Some(e)
   }
+  let verified = try {
+    verify(encoding, data, count)
+    None
+  } catch {
+    e => Some(e)
+  }
+  assert_eq(verified.map(e => e.to_string()), decoded.map(e => e.to_string()))
+  verified
 }
 
 ///|
 test "bad frame lengths and unrealistic sample counts fail before allocation" {
   assert_true(decode_error(Steim1, b"", 1) is Some(_))
+  assert_true(decode_error(Steim1, b"x", 0) is Some(InvalidPayloadLength(1)))
   assert_true(
     decode_error(Steim1, Bytes::make(63, 0), 1)
     is Some(InvalidPayloadLength(63)),

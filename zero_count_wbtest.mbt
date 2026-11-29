@@ -3,13 +3,12 @@ test "a record with an unknown sample count keeps its raw payload accessible" {
   let zeroes = Bytes::makei(64, _ => 0)
   let record = @mseed.parse(@mseed.make_v3(test_header(), 11, 0, zeroes))
   assert_eq(record.payload, zeroes)
-  let refused = try {
-    ignore(samples(record))
-    false
-  } catch {
-    _ => true
-  }
-  assert_true(refused)
+  assert_eq(
+    waveform_error(record),
+    Some(
+      "cannot recover an integer waveform from a nonempty payload with unknown sample count",
+    ),
+  )
 }
 
 ///|
@@ -26,6 +25,7 @@ test "a legacy record without a data section converts independently of its histo
   for encoding in [4, 5, 19, 100] {
     bytes[52] = encoding.to_byte()
     let source = @mseed.parse(Bytes::from_array(bytes))
+    verify_samples(source)
     let decoded = samples(source)
     assert_true(decoded.is_empty())
     let (wire, n) = pack_record(

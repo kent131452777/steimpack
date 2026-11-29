@@ -6,6 +6,8 @@ pub fn decode(Encoding, Bytes, Int32, little_endian? : Bool) -> Array[Int32] rai
 
 pub fn encode(Encoding, ArrayView[Int32], max_frames~ : Int32) -> (Bytes, Int32) raise CodecError
 
+pub fn verify(Encoding, Bytes, Int32, little_endian? : Bool) -> Unit raise CodecError
+
 // Errors
 pub(all) suberror CodecError {
   InvalidPayloadLength(Int32)

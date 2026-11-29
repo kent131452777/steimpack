@@ -1,0 +1,60 @@
+name: Native Linux
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+            machine: X86-64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+            machine: AArch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hustcer/setup-moonbit@9199da0ab63ea0c0bab1dc15f03d76e17ed4f75f
+        with:
+          version: '1.0.0-rc1+3c0520448'
+          core-version: '1.0.0-rc1+3c0520448'
+      - name: Check the host, compiler and library
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          moonc -v | grep -F '1.0.0-rc1+3c0520448'
+          moon test --target native --deny-warn
+          moon run examples/records --target native --deny-warn
+      - name: Build and exercise the native executable
+        run: |
+          mkdir -p _build/package _build/artifacts
+          moon build cmd/steimcheck --target native --release --deny-warn --output-json > _build/native-build.jsonl
+          exe="$(jq -er 'select(."$message_type" == "artifact" and .target_backend == "native" and .package == "kent131452777/steimpack/cmd/steimcheck") | .path' _build/native-build.jsonl)"
+          install -m 755 "$exe" _build/package/steimcheck
+          readelf -h _build/package/steimcheck | grep -iF '${{ matrix.machine }}'
+          ldd _build/package/steimcheck
+          python3 tests/native_check.py _build/package/steimcheck -v
+      - name: Check waveform memory use, a 120 MiB stream and a corrupt offset past 4 GiB
+        run: python3 tests/native_scale.py _build/package/steimcheck | tee "_build/artifacts/native-scale-${{ matrix.arch }}.json"
+      - name: Package the tested executable and redistribution notices
+        run: |
+          cp LICENSE _build/package/
+          cp -R third_party _build/package/
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git log -1 --format=%ct)" -czf "_build/artifacts/steimcheck-linux-${{ matrix.arch }}.tar.gz" -C _build/package steimcheck LICENSE third_party
+          tmp="$(mktemp -d)"
+          tar -xzf "_build/artifacts/steimcheck-linux-${{ matrix.arch }}.tar.gz" -C "$tmp"
+          bash tests/native_install.sh "$tmp/steimcheck"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: steimcheck-linux-${{ matrix.arch }}
+          path: _build/artifacts/*
+          if-no-files-found: error
