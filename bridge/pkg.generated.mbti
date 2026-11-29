@@ -1,16 +1,24 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "kent131452777/steimpack/bridge"
 
+import {
+  "kent131452777/steimpack/timeline",
+}
+
 // Values
 pub fn advance_header(String, Double) -> String
 
 pub fn check_split_extras(String) -> Unit
+
+pub fn create_timeline(Double) -> @timeline.Tracker
 
 pub fn header_json(Bytes) -> String
 
 pub fn pack(FixedArray[Int32], Int32, Int32, Int32, String) -> Bytes
 
 pub fn record_length(Bytes) -> Int32
+
+pub fn timeline_step(@timeline.Tracker, Bytes) -> String
 
 pub fn unpack(Bytes) -> FixedArray[Int32]
 

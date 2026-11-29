@@ -1,0 +1,29 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "kent131452777/steimpack/timeline"
+
+import {
+  "kent131452777/steimpack/mseed",
+  "moonbitlang/core/bigint",
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Event {
+  Gap(String, @bigint.BigInt)
+  Overlap(String, @bigint.BigInt)
+  RateChange(String, previous_rate~ : Double, sample_rate~ : Double)
+  Unassessed(String, String)
+}
+
+type Tracker
+pub fn Tracker::new(tolerance_ns? : UInt64) -> Self
+pub fn Tracker::step(Self, @mseed.Record) -> Array[Event]
+
+// Type aliases
+
+// Traits

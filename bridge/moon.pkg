@@ -2,6 +2,7 @@ import {
   "kent131452777/steimpack" @wave,
   "kent131452777/steimpack/mseed",
   "kent131452777/steimpack/codec",
+  "kent131452777/steimpack/timeline",
   "moonbitlang/core/json",
   "moonbitlang/core/encoding/utf8",
 }
