@@ -17,14 +17,19 @@ async fn read_record(input : &@io.BinaryReader) -> @mseed.Record? {
       return Some(@mseed.parse(input.read_exactly(size)))
     }
     guard !eof else { raise @io.ReaderError::UnexpectedEof }
-    // v3 gives its length at 40 bytes. For v2, probe powers of two so a
-    // late blockette 1000 never makes us wait for part of the next record.
+    // Both formats can reject an invalid signature within the first eight
+    // bytes, even when a pipe sends them separately and stays open.
     let n = prefix.length()
-    let next = if n < 40 {
+    let next = if n < 8 {
+      n + 1
+    } else if n < 40 {
       40
+    } else if n < 48 {
+      48
     } else if n < 64 {
       64
     } else if n < 16_777_216 {
+      // Legacy blockette 1000 can follow other blockettes in a larger record.
       n * 2
     } else {
       raise @mseed.BadLength("record header exceeds the 16 MiB limit")

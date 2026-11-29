@@ -46,12 +46,15 @@ def fragmented(chunks):
         return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
 
 
-def without_eof(data):
+def without_eof(*chunks):
     with subprocess.Popen([PROGRAM], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as proc:
         try:
-            proc.stdin.write(data)
-            proc.stdin.flush()
+            for index, chunk in enumerate(chunks):
+                if index:
+                    time.sleep(0.12)
+                proc.stdin.write(chunk)
+                proc.stdin.flush()
             # A reader waiting for more bytes or for archive EOF hangs.
             code = proc.wait(timeout=10)
             return subprocess.CompletedProcess(proc.args, code, proc.stdout.read(), proc.stderr.read())
@@ -102,6 +105,17 @@ class NativeCheck(unittest.TestCase):
     def test_incomplete_header_retains_known_format_error(self):
         result = fragmented([STATION.read_bytes() + b"M", b"S\x04"])
         self.failure(result, 7680, r"(?i)unsupported.*version")
+
+    def test_split_signatures_fail_while_writer_is_open(self):
+        station = STATION.read_bytes()
+        for fragments, reason in [
+            ([b"M", b"X"], "signature"),
+            ([b"M", b"S", b"\x04"], "version"),
+            ([b"00000", b"!"], "sequence"),
+        ]:
+            with self.subTest(reason=reason):
+                result = without_eof(station + fragments[0], *fragments[1:])
+                self.failure(result, len(station), reason)
 
     def test_truncated_header_and_payload_offsets(self):
         station = STATION.read_bytes()
