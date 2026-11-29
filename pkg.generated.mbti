@@ -4,12 +4,15 @@ package "kent131452777/steimpack"
 import {
   "kent131452777/steimpack/codec",
   "kent131452777/steimpack/mseed",
+  "moonbitlang/core/bigint",
 }
 
 // Values
 pub fn advance_header(@mseed.Header, Int64) -> @mseed.Header raise WaveformError
 
 pub fn pack_record(@mseed.Header, @codec.Encoding, ArrayView[Int32], max_frames~ : Int32) -> (Bytes, Int32) raise WaveformError
+
+pub fn sample_duration_ns(Double, Int64) -> @bigint.BigInt raise WaveformError
 
 pub fn samples(@mseed.Record) -> Array[Int32] raise WaveformError
 

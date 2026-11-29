@@ -41,7 +41,17 @@ fn before_year(year : Int32) -> Int32 {
 }
 
 ///|
-fn elapsed(rate : Double, offset : Int64) -> (Int64, Int32) raise WaveformError {
+priv enum SampleDuration {
+  // Common integer-hertz clocks fit in seconds with a nanosecond fraction.
+  Seconds(Int64, Int32)
+  Nanoseconds(@bigint.BigInt)
+}
+
+///|
+fn sample_duration(
+  rate : Double,
+  offset : Int64,
+) -> SampleDuration raise WaveformError {
   guard offset >= 0L && rate.is_finite() && rate != 0.0 else {
     raise InvalidWaveform(
       "sample offset must be nonnegative and sample rate finite and nonzero",
@@ -49,7 +59,10 @@ fn elapsed(rate : Double, offset : Int64) -> (Int64, Int32) raise WaveformError 
   }
   if rate >= 1.0 && rate <= 1000000000.0 && rate == rate.trunc() {
     let hz = rate.to_int64()
-    return (offset / hz, ((offset % hz * 1000000000L + hz / 2L) / hz).to_int())
+    return Seconds(
+      offset / hz,
+      ((offset % hz * 1000000000L + hz / 2L) / hz).to_int(),
+    )
   }
   // The binary64 magnitude is significand * 2^power. Subnormals have no
   // implicit leading bit and share the exponent of the smallest normal.
@@ -70,7 +83,30 @@ fn elapsed(rate : Double, offset : Int64) -> (Int64, Int32) raise WaveformError 
   } else {
     (ticks * rate_numerator, rate_denominator)
   }
-  let nanoseconds = (numerator + (denominator >> 1)) / denominator
+  Nanoseconds((numerator + (denominator >> 1)) / denominator)
+}
+
+///|
+/// Exact physical duration of a nonnegative number of sample intervals,
+/// rounded to the nearest nanosecond. Positive rates are hertz and negative
+/// rates are seconds per sample. The duration is independent of civil dates.
+pub fn sample_duration_ns(
+  rate : Double,
+  offset : Int64,
+) -> @bigint.BigInt raise WaveformError {
+  match sample_duration(rate, offset) {
+    Seconds(s, ns) =>
+      @bigint.BigInt::from_int64(s) * 1000000000N + @bigint.BigInt::from_int(ns)
+    Nanoseconds(ns) => ns
+  }
+}
+
+///|
+fn elapsed(rate : Double, offset : Int64) -> (Int64, Int32) raise WaveformError {
+  let nanoseconds = match sample_duration(rate, offset) {
+    Seconds(s, ns) => return (s, ns)
+    Nanoseconds(ns) => ns
+  }
   let seconds = nanoseconds / 1000000000N
   guard seconds <= 316000000000N else {
     raise InvalidWaveform("sample timestamp exceeds the calendar range")
