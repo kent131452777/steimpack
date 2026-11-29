@@ -133,18 +133,65 @@ test "raw header-only, unknown-count, and unknown-rate selection use the availab
   let single = opaque_record(t, 0.0, 1)
   assert_eq(here.indices(single), (0, 1))
   assert_eq(TimeWindow::new(from=later).indices(single), (1, 1))
-  for unknown in [opaque_record(t, 1.0, 0), opaque_record(t, 0.0, 2)] {
-    assert_true(
-      (Some(here.contains_record(unknown)) catch { _ => None }) is None,
-    )
+  let unknown_count = opaque_record(t, 1.0, 0)
+  assert_true(
+    (Some(here.contains_record(unknown_count)) catch { _ => None }) is None,
+  )
+  for unknown in [unknown_count, opaque_record(t, 0.0, 2)] {
     assert_false(before.contains_record(unknown))
     assert_false(TimeWindow::new(from=t, until=t).contains_record(unknown))
     assert_true(TimeWindow::new().contains_record(unknown))
   }
-  let wide_year = opaque_record({ ..t, year: 12000, }, 0.0, 2)
-  assert_true(TimeWindow::new().contains_record(wide_year))
-  assert_eq(TimeWindow::new().indices(wide_year), (0, 2))
-  assert_true((Some(here.indices(wide_year)) catch { _ => None }) is None)
+}
+
+///|
+test "raw selection can use sample zero when the remaining times are unknown" {
+  let t = { ..window_start(), second: 2, }
+  let after = { ..t, second: 3, }
+  let rec = opaque_record(t, 0.0, 2)
+  let contains_start = TimeWindow::new(from=t, until=after)
+  assert_true(contains_start.contains_record(rec))
+  assert_true(TimeWindow::new(until=after).contains_record(rec))
+  assert_eq(TimeWindow::new(from=t).indices(rec), (0, 2))
+  assert_eq(TimeWindow::new(until=t).indices(rec), (0, 0))
+  let excludes_start = TimeWindow::new(from=after)
+  let raw_error = Ok(excludes_start.contains_record(rec)) catch { e => Err(e) }
+  guard raw_error is Err(InvalidWaveform(raw_reason)) else {
+    fail("expected a timing error")
+  }
+  assert_true(raw_reason.contains("sample rate"))
+  let clipping_error = Ok(contains_start.indices(rec)) catch { e => Err(e) }
+  guard clipping_error is Err(InvalidWaveform(clip_reason)) else {
+    fail("expected unknown sample indices")
+  }
+  assert_true(clip_reason.contains("sample rate"))
+}
+
+///|
+test "wide wire years use proven ordering before requiring timestamp arithmetic" {
+  let t = window_start()
+  let future = opaque_record({ ..t, year: 12000, }, 0.0, 2)
+  let until = TimeWindow::new(until=t)
+  let from = TimeWindow::new(from=t)
+  assert_false(until.contains_record(future))
+  assert_eq(until.indices(future), (0, 0))
+  assert_true(from.contains_record(future))
+  assert_eq(from.indices(future), (0, 2))
+  assert_true(TimeWindow::new().contains_record(future))
+  assert_eq(TimeWindow::new().indices(future), (0, 2))
+  let early = opaque_record({ ..t, year: 0, }, -100000000000.0, 2)
+  assert_true(until.contains_record(early))
+  assert_true((Some(from.contains_record(early)) catch { _ => None }) is None)
+  assert_true((Some(until.indices(early)) catch { _ => None }) is None)
+  let single = { ..early, sample_count: 1, }
+  assert_false(from.contains_record(single))
+  assert_eq(from.indices(single), (1, 1))
+  assert_eq(until.indices(single), (0, 1))
+  let empty = @mseed.parse(
+    @mseed.make_v3({ ..early.header, rate: 0.0, }, 0, 0, b""),
+  )
+  assert_false(from.contains_record(empty))
+  assert_true(until.contains_record(empty))
 }
 
 ///|

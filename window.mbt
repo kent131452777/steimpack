@@ -24,9 +24,10 @@ pub fn TimeWindow::new(
 }
 
 ///|
-priv enum WindowSelection {
-  HeaderPoint
-  Samples(Int32, Int32)
+priv enum HeaderSelection {
+  EmptyAt(Int32)
+  WholeRecord
+  NeedsTiming(SampleTime, start_matches~ : Bool)
 }
 
 ///|
@@ -61,21 +62,20 @@ fn lower_bound(
 }
 
 ///|
-fn TimeWindow::select_record(
+/// The parser has already checked the record's civil fields. Comparing labels
+/// also works for wire years outside the calendar supported by `time_at`.
+fn TimeWindow::select_header(
   self : TimeWindow,
   record : @mseed.Record,
-) -> WindowSelection raise WaveformError {
+) -> HeaderSelection raise WaveformError {
   if self.from is Some(lo) && self.until == Some(lo) {
-    return Samples(0, 0)
+    return EmptyAt(0)
   }
   let start = SampleTime::from_header(record.header)
-  let bounded = self.from is Some(_) || self.until is Some(_)
-  if bounded {
-    start.validate()
-    if self.until is Some(hi) && start >= hi {
-      return Samples(0, 0)
-    }
+  if self.until is Some(hi) && start >= hi {
+    return EmptyAt(0)
   }
+  let start_matches = !(self.from is Some(lo) && start < lo)
   let count = record.sample_count
   if count <= 0 {
     guard count == 0 && record.payload.is_empty() else {
@@ -89,21 +89,31 @@ fn TimeWindow::select_record(
         "a header-only miniSEED 3 record must use zero encoding and rate",
       )
     }
-    return if self.from is Some(lo) && start < lo {
-      Samples(0, 0)
-    } else {
-      HeaderPoint
-    }
+    return if start_matches { WholeRecord } else { EmptyAt(0) }
   }
-  if !bounded {
-    return Samples(0, count)
+  if count == 1 {
+    return if start_matches { WholeRecord } else { EmptyAt(1) }
   }
+  if start_matches && self.until is None {
+    return WholeRecord
+  }
+  NeedsTiming(start, start_matches~)
+}
+
+///|
+fn TimeWindow::timed_indices(
+  self : TimeWindow,
+  record : @mseed.Record,
+  start : SampleTime,
+) -> (Int32, Int32) raise WaveformError {
+  start.validate()
   let rate = record.header.rate
-  guard count == 1 || (rate.is_finite() && rate != 0.0) else {
+  guard rate.is_finite() && rate != 0.0 else {
     raise InvalidWaveform(
       "cannot select multiple samples by time when the sample rate is zero or nonfinite",
     )
   }
+  let count = record.sample_count
   let first = match self.from {
     None => 0
     Some(lo) => lower_bound(start, rate, count, 0, lo)
@@ -112,27 +122,31 @@ fn TimeWindow::select_record(
     None => count
     Some(hi) => lower_bound(start, rate, count, first, hi)
   }
-  Samples(first, end)
+  (first, end)
 }
 
 ///|
-/// Return the zero-based half-open sample range. Header-only records have no
-/// sample indices. A bound after the last sample gives the insertion index at
-/// the end. A sample beyond year 9999 lies after every representable bound.
+/// Return the zero-based half-open sample range of a parsed record. Header-only
+/// records have no sample indices. A bound after the last sample gives the
+/// insertion index at the end. Samples beyond year 9999 follow every valid bound.
+/// Sample order alone can establish a full or empty range. Other multi-sample
+/// ranges require a known rate and a start in years 1 through 9999.
 pub fn TimeWindow::indices(
   self : TimeWindow,
   record : @mseed.Record,
 ) -> (Int32, Int32) raise WaveformError {
-  match self.select_record(record) {
-    HeaderPoint => (0, 0)
-    Samples(first, end) => (first, end)
+  match self.select_header(record) {
+    EmptyAt(i) => (i, i)
+    WholeRecord => (0, record.sample_count)
+    NeedsTiming(start, ..) => self.timed_indices(record, start)
   }
 }
 
 ///|
 /// Test whether a parsed record has a selected sample or a selected
 /// header-only timestamp. With both bounds omitted, accept every parsed
-/// record, including opaque payloads with unspecified timing.
+/// record, including opaque payloads with unspecified timing. For a known
+/// positive count, a matching start proves the record contains a sample.
 pub fn TimeWindow::contains_record(
   self : TimeWindow,
   record : @mseed.Record,
@@ -140,8 +154,12 @@ pub fn TimeWindow::contains_record(
   if self.from is None && self.until is None {
     return true
   }
-  match self.select_record(record) {
-    HeaderPoint => true
-    Samples(first, end) => first < end
+  match self.select_header(record) {
+    EmptyAt(_) => false
+    WholeRecord | NeedsTiming(_, start_matches=true) => true
+    NeedsTiming(start, start_matches=false) => {
+      let (first, end) = self.timed_indices(record, start)
+      first < end
+    }
   }
 }

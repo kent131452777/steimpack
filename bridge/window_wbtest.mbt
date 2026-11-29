@@ -26,4 +26,20 @@ test "the window bridge clips integer bytes and skips unrelated opaque payloads"
   let empty = @mseed.make_v3({ ..header, second: 1, rate: 0.0, }, 0, 0, b"")
   assert_true(window_contains_record(create_window(from, ""), empty))
   assert_true(window_samples(window, empty).is_empty())
+  let unknown_rate = @mseed.make_v3(
+    { ..header, second: 1, rate: 0.0, },
+    1,
+    2,
+    b"\x0b\x00\x16\x00",
+  )
+  assert_true(window_contains_record(window, unknown_rate))
+  assert_eq(window_samples(create_window(from, ""), unknown_rate), [11, 22])
+  let future = @mseed.make_v3(
+    { ..header, year: 12000, rate: 0.0, },
+    1,
+    2,
+    b"\x0b\x00\x16\x00",
+  )
+  assert_false(window_contains_record(window, future))
+  assert_true(window_samples(window, future).is_empty())
 }
