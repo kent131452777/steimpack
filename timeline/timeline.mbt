@@ -27,7 +27,6 @@ pub fn Tracker::new(tolerance_ns~ : UInt64 = 0UL) -> Tracker {
 }
 
 ///|
-#derive(Eq)
 priv struct Stamp {
   minute : Int64
   second : Int32

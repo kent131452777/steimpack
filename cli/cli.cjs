@@ -311,7 +311,7 @@ async function* availability(records, toleranceNs, core) {
   const summary = { kind: 'summary', records: 0, coveredSources: 0, spans: 0, unassessed: 0 };
   for await (const { bytes, offset, header } of records) {
     try {
-      const diagnostic = core.availabilityStep(state, bytes);
+      const diagnostic = core.availabilityStepAt(state, bytes, offset);
       summary.records++;
       if (diagnostic) {
         const start = formatStart(header ?? JSON.parse(core.headerJson(bytes)));
@@ -320,14 +320,18 @@ async function* availability(records, toleranceNs, core) {
       }
     } catch (error) { throw recordError(offset, error); }
   }
-  const cursor = core.availabilityFinish(state);
+  const cursor = core.availabilityReport(state);
   let lastSource;
-  for (let span = core.availabilityNext(cursor); span; span = core.availabilityNext(cursor)) {
-    const { sourceId } = JSON.parse(span);
-    if (sourceId !== lastSource) summary.coveredSources++;
-    lastSource = sourceId;
-    summary.spans++;
-    yield `${span}\n`;
+  for (let line = core.availabilityReportNext(cursor); line; line = core.availabilityReportNext(cursor)) {
+    const { kind, sourceId } = JSON.parse(line);
+    if (kind === 'unassessed') {
+      summary.unassessed++;
+    } else {
+      if (sourceId !== lastSource) summary.coveredSources++;
+      lastSource = sourceId;
+      summary.spans++;
+    }
+    yield `${line}\n`;
   }
   yield `${JSON.stringify(summary)}\n`;
 }

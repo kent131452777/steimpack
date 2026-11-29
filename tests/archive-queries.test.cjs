@@ -23,13 +23,16 @@ function pcm(samples) {
 // Build miniSEED 3 fixtures with independently chosen timing, payload and CRC-32C.
 function record(sid, second, samples, {
   rate = 1, nanos = 0, encoding = 3, extra = '', payload = pcm(samples), count = samples.length,
+  year = 2024, day = 1, hour = 0, minute = 0,
 } = {}) {
   const header = Buffer.alloc(40);
   header.write('MS');
   header[2] = 3;
   header.writeUInt32LE(nanos, 4);
-  header.writeUInt16LE(2024, 8);
-  header.writeUInt16LE(1, 10);
+  header.writeUInt16LE(year, 8);
+  header.writeUInt16LE(day, 10);
+  header[12] = hour;
+  header[13] = minute;
   header[14] = second;
   header[15] = encoding;
   header.writeDoubleLE(rate, 16);
@@ -98,6 +101,16 @@ test('half-open UTC windows clip samples and copy complete records in input orde
   assert.equal((await cli(['decode', ...betweenSamples], [a])).length, 0);
 });
 
+test('a known first sample determines raw record selection even when its rate is absent', async () => {
+  const unknownRate = record(east, 2, [10, 11], { rate: 0 });
+  const future = record(east, 3, [99], { year: 12000 });
+  const bounds = ['--from', utc('02'), '--until', utc('03')];
+  assert.deepEqual(await cli(['select', '--sid', east, ...bounds], [future, unknownRate]), unknownRate);
+  assert.equal((await cli(['decode', '--until', utc('03')], [future])).length, 0);
+  await assert.rejects(cli(['select', '--from', utc('03')], [unknownRate]), /rate/);
+  await assert.rejects(cli(['decode', ...bounds], [unknownRate]), /rate/);
+});
+
 test('metadata uses its UTC start and opaque waveforms can be selected by time', async () => {
   const before = record(north, 1, [], { encoding: 0, rate: 0, nanos: 999999999 });
   const atStart = record(north, 2, [], { encoding: 0, rate: 0, extra: '{"loss":true}' });
@@ -122,14 +135,14 @@ test('a one-sample legacy window honors the microsecond correction and verifies 
 
 test('bounded queries report unknown timing only when a record can affect the result', async () => {
   const one = record(east, 2, [17], { rate: 0 });
-  const noRate = record(other, 2, [18, 19], { rate: 0 });
+  const noRate = record(other, 1, [18, 19], { rate: 0 });
   const noCount = record(other, 2, [], { encoding: 100, payload: Buffer.of(0xaa) });
   const bounds = ['--from', utc('02'), '--until', utc('03')];
   for (const [command, expected] of [['select', one], ['decode', pcm([17])]]) {
     assert.deepEqual(await cli([command, ...bounds, '--sid', east], [noRate, noCount, one]), expected);
     for (const unknown of [noRate, noCount]) {
       await assert.rejects(cli([command, ...bounds], [one, unknown]), new RegExp(`byte ${one.length}:.*(?:rate|count)`, 'i'));
-      assert.equal((await cli([command, '--until', utc('02')], [unknown])).length, 0);
+      assert.equal((await cli([command, '--until', utc('01')], [unknown])).length, 0);
       assert.equal((await cli([command, '--from', utc('03'), '--until', utc('03')], [unknown])).length, 0);
     }
   }
@@ -210,4 +223,21 @@ test('availability waits for late data, merges each source in UTC order and coun
   const filtered = lines(await cli(['availability', '--sid', east, '--sid', east, '--tolerance-ns=3'], archive));
   assert.deepEqual(filtered, [...eastSpans, { kind: 'summary', records: 6, coveredSources: 1, spans: 2, unassessed: 0 }]);
   assert.deepEqual(lines(await cli(['availability', '--sid', east.slice(0, -1)], archive)), [emptyReport]);
+});
+
+test('final coverage resolves calendar-edge intervals after all leap labels arrive', async () => {
+  const last = { year: 9999, day: 365, hour: 23, minute: 59 };
+  const start = '9999-12-31T23:59:59.000000000Z';
+  const wave = record(east, 59, [42], last);
+  const marker = sid => record(sid, 60, [], { ...last, rate: 0, encoding: 0 });
+  const span = { kind: 'span', sourceId: east, start, endExclusive: '9999-12-31T23:59:60.000000000Z',
+    coveredNs: '1000000000', bridgedNs: '0' };
+  for (const archive of [[wave, marker(east)], [marker(east), wave]]) {
+    assert.deepEqual(lines(await cli(['availability'], archive)), [span,
+      { kind: 'summary', records: 2, coveredSources: 1, spans: 1, unassessed: 0 }]);
+  }
+  const unrelated = marker(north);
+  const [error, summary] = lines(await cli(['availability'], [unrelated, wave]));
+  assert.deepEqual([error.kind, error.sourceId, error.start, error.offset], ['unassessed', east, start, unrelated.length]);
+  assert.deepEqual(summary, { kind: 'summary', records: 2, coveredSources: 0, spans: 0, unassessed: 1 });
 });

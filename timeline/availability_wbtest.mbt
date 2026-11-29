@@ -166,7 +166,7 @@ test "availability reports unknown counts, rates and unsupported dates without s
       record("A", 5, 5, rate=0.0),
       record("A", 0, 1, year=0),
       record("A", 0, 1, year=10000),
-      record("A", 0, 1, year=9999, day=365, rate=-86400.0),
+      record("A", 0, 1, year=9999, day=365, rate=-90000.0),
     ] {
     assert_true(archive.step(unassessed) is Some(reason) && reason != "")
   }
@@ -189,6 +189,85 @@ test "availability iterators are independent snapshots of the collected headers"
   check_span(later, "0", utc(3), utc(4), 1000000000N, 0N)
   check_span(later, "A", utc(59), utc(0, minute=1), 2000000000N, 0N)
   assert_true(later.next() is None)
+}
+
+///|
+test "deferred calendar-end diagnostics retain offsets and resolve against multiple later leap minutes" {
+  let a = Availability::new()
+  let sample = record(
+    "A",
+    59,
+    62,
+    year=9999,
+    day=365,
+    hour=23,
+    minute=58,
+    ns=500000000,
+    rate=1.0,
+  )
+  let earlier = header_only(
+    record("A", 60, 0, year=9999, day=365, hour=23, minute=58),
+  )
+  let last = header_only(
+    record("A", 60, 0, year=9999, day=365, hour=23, minute=59),
+  )
+  assert_eq(a.step(sample, offset=12345678901234UL), None)
+  assert_eq(a.step(last), None)
+  let unresolved = a.finish_report()
+  assert_true(a.finish().next() is None)
+  assert_eq(a.step(earlier), None)
+  guard unresolved.next()
+    is Some(UnassessedRecord("A", start~, offset~, reason~)) else {
+    fail("expected a deferred unassessed record")
+  }
+  assert_true(start == @wave.SampleTime::from_header(sample.header))
+  assert_eq(offset, Some(12345678901234UL))
+  assert_true(reason.contains("9999"))
+  assert_true(unresolved.next() is None)
+  let resolved = a.finish_report()
+  guard resolved.next() is Some(Span(covered)) else {
+    fail("expected coverage")
+  }
+  assert_true(covered.start == @wave.SampleTime::from_header(sample.header))
+  assert_true(
+    covered.end_exclusive ==
+    utc(60, year=9999, day=365, hour=23, minute=59, ns=500000000),
+  )
+  assert_eq(covered.covered_ns, 62000000000N)
+  assert_eq(covered.bridged_ns, 0N)
+  assert_true(resolved.next() is None)
+}
+
+///|
+test "the final leap fraction is representable and the instant beyond it is unassessed" {
+  let a = Availability::new()
+  let last = record(
+    "A",
+    60,
+    1,
+    year=9999,
+    day=365,
+    hour=23,
+    minute=59,
+    ns=999999998,
+    rate=1000000000.0,
+  )
+  assert_eq(a.step(last), None)
+  assert_true(
+    a.step({ ..last, header: { ..last.header, nanosecond: 999999999, }, })
+    is Some(_),
+  )
+  assert_true(a.step(record("A", 0, 1, rate=1.0e-300)) is Some(_))
+  let spans = a.finish()
+  check_span(
+    spans,
+    "A",
+    @wave.SampleTime::from_header(last.header),
+    utc(60, year=9999, day=365, hour=23, minute=59, ns=999999999),
+    1N,
+    0N,
+  )
+  assert_true(spans.next() is None)
 }
 
 ///|

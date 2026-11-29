@@ -13,7 +13,13 @@ pub fn availability_finish(@timeline.Availability) -> Iter[@timeline.Availabilit
 
 pub fn availability_next(Iter[@timeline.AvailabilitySpan]) -> String
 
+pub fn availability_report(@timeline.Availability) -> Iter[@timeline.AvailabilityRow]
+
+pub fn availability_report_next(Iter[@timeline.AvailabilityRow]) -> String
+
 pub fn availability_step(@timeline.Availability, Bytes) -> String
+
+pub fn availability_step_at(@timeline.Availability, Bytes, Double) -> String
 
 pub fn check_split_extras(String) -> Unit
 

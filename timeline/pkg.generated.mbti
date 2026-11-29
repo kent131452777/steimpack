@@ -15,8 +15,15 @@ import {
 // Types and methods
 type Availability
 pub fn Availability::finish(Self) -> Iter[AvailabilitySpan]
+pub fn Availability::finish_report(Self) -> Iter[AvailabilityRow]
 pub fn Availability::new(tolerance_ns? : UInt64) -> Self
-pub fn Availability::step(Self, @mseed.Record) -> String?
+pub fn Availability::step(Self, @mseed.Record, offset? : UInt64) -> String?
+
+#derive(Eq)
+pub(all) enum AvailabilityRow {
+  Span(AvailabilitySpan)
+  UnassessedRecord(String, start~ : @steimpack.SampleTime, offset~ : UInt64?, reason~ : String)
+}
 
 #derive(Eq)
 pub(all) struct AvailabilitySpan {

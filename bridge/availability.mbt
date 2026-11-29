@@ -1,10 +1,15 @@
 ///|
+fn is_safe_unsigned_integer(value : Double) -> Bool {
+  value.is_finite() &&
+  value >= 0.0 &&
+  value <= 9007199254740991.0 &&
+  value == value.trunc()
+}
+
+///|
 #export_name("createAvailability")
 pub fn create_availability(tolerance_ns : Double) -> @timeline.Availability {
-  guard tolerance_ns.is_finite() &&
-    tolerance_ns >= 0.0 &&
-    tolerance_ns <= 9007199254740991.0 &&
-    tolerance_ns == tolerance_ns.trunc() else {
+  guard is_safe_unsigned_integer(tolerance_ns) else {
     fail(
       "availability tolerance must be a nonnegative safe integer in nanoseconds",
     )
@@ -13,17 +18,39 @@ pub fn create_availability(tolerance_ns : Double) -> @timeline.Availability {
 }
 
 ///|
+fn assess_record(
+  state : @timeline.Availability,
+  data : Bytes,
+  offset : UInt64?,
+) -> String {
+  let record = @mseed.parse(data) catch { e => fail(Show::to_string(e)) }
+  match state.step(record, offset?) {
+    None => ""
+    Some(reason) =>
+      timeline_event(@timeline.Unassessed(record.header.source_id, reason)).stringify()
+  }
+}
+
+///|
 #export_name("availabilityStep")
 pub fn availability_step(
   state : @timeline.Availability,
   data : Bytes,
 ) -> String {
-  let record = @mseed.parse(data) catch { e => fail(Show::to_string(e)) }
-  match state.step(record) {
-    None => ""
-    Some(reason) =>
-      timeline_event(@timeline.Unassessed(record.header.source_id, reason)).stringify()
+  assess_record(state, data, None)
+}
+
+///|
+#export_name("availabilityStepAt")
+pub fn availability_step_at(
+  state : @timeline.Availability,
+  data : Bytes,
+  offset : Double,
+) -> String {
+  guard is_safe_unsigned_integer(offset) else {
+    fail("record byte offset must be a nonnegative safe integer")
   }
+  assess_record(state, data, Some(offset.to_uint64()))
 }
 
 ///|
@@ -56,10 +83,8 @@ fn utc_string(time : @wave.SampleTime) -> String {
 }
 
 ///|
-#export_name("availabilityNext")
-pub fn availability_next(spans : Iter[@timeline.AvailabilitySpan]) -> String {
-  guard spans.next() is Some(span) else { return "" }
-  let row : Json = {
+fn span_json(span : @timeline.AvailabilitySpan) -> Json {
+  {
     "kind": "span",
     "sourceId": Json::string(span.source_id),
     "start": Json::string(utc_string(span.start)),
@@ -67,5 +92,42 @@ pub fn availability_next(spans : Iter[@timeline.AvailabilitySpan]) -> String {
     "coveredNs": Json::string(span.covered_ns.to_string()),
     "bridgedNs": Json::string(span.bridged_ns.to_string()),
   }
-  row.stringify()
+}
+
+///|
+#export_name("availabilityNext")
+pub fn availability_next(spans : Iter[@timeline.AvailabilitySpan]) -> String {
+  guard spans.next() is Some(span) else { return "" }
+  span_json(span).stringify()
+}
+
+///|
+#export_name("availabilityReport")
+pub fn availability_report(
+  state : @timeline.Availability,
+) -> Iter[@timeline.AvailabilityRow] {
+  state.finish_report()
+}
+
+///|
+#export_name("availabilityReportNext")
+pub fn availability_report_next(
+  rows : Iter[@timeline.AvailabilityRow],
+) -> String {
+  match rows.next() {
+    None => ""
+    Some(Span(span)) => span_json(span).stringify()
+    Some(UnassessedRecord(id, start~, offset~, reason~)) => {
+      let fields : Map[String, Json] = {
+        "kind": "unassessed",
+        "sourceId": Json::string(id),
+        "start": Json::string(utc_string(start)),
+        "reason": Json::string(reason),
+      }
+      if offset is Some(value) {
+        fields["offset"] = Json::number(value.to_double())
+      }
+      Json::object(fields).stringify()
+    }
+  }
 }
