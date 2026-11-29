@@ -33,19 +33,31 @@ jobs:
       - run: moon fmt --check
       - run: moon check --target all --deny-warn
       - run: moon test --target js --deny-warn
+      - run: moon test --target wasm --deny-warn
       - run: moon test --target wasm-gc --deny-warn
+      - name: Exercise native Windows file and pipe handling
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          moon test --target native --deny-warn
+          moon build cmd/steimcheck --target native --release --deny-warn --output-json > _build/native-build.jsonl
+          exe="$(jq -er 'select(."$message_type" == "artifact" and .target_backend == "native") | .path' _build/native-build.jsonl)"
+          python tests/native_check.py "$exe" -v
       - run: moon run examples/records --target js --deny-warn
       - run: moon info --target js
       - run: git diff --exit-code -- "*.mbti"
       - run: moon build bridge --target js --release --deny-warn
       - run: node tools/bundle-cli.cjs _build/js/release/build/bridge/bridge.js dist/steimpack.cjs
-      - run: node --test tests/cli.test.cjs tests/cli.integration.test.cjs tests/linux-files.test.cjs
+      - run: node --test tests/cli.test.cjs tests/cli.integration.test.cjs tests/linux-files.test.cjs tests/stream-selection.test.cjs
       - run: python -m pip install -r tests/requirements.txt
       - uses: actions/cache@v4
         with:
           path: _build/reference-data
           key: reference-data-${{ hashFiles('tests/reference_data.py') }}
       - run: python tests/interop.py --report _build/interop.json
+      - name: Compare mixed-version station selection and timeline against libmseed
+        shell: bash
+        run: python tests/stations.py > _build/stations.json
       - name: Verify one million samples per encoding
         shell: bash
         run: python tests/scale.py > _build/scale.json
@@ -55,3 +67,5 @@ jobs:
           path: |
             _build/interop.json
             _build/scale.json
+            _build/stations.json
+            dist/steimpack.cjs
