@@ -1,6 +1,6 @@
 # SteimPack
 
-SteimPack 是一个纯 MoonBit 整数波形编解码库，支持 miniSEED 2 和 3、Steim-1 和 Steim-2。可以用它从多台站档案中导出一个通道、定位漏采或重叠，或将旧记录迁移为 miniSEED 3。Linux 用户可直接下载原生校验器检查文件和管道。
+SteimPack 是一个纯 MoonBit 整数波形编解码库，支持 miniSEED 2 和 3、Steim-1 和 Steim-2。可以从多台站档案中截取事件前后的采样，核对补传后的最终覆盖时段，或将旧记录迁移为 miniSEED 3。Linux 用户可直接下载原生校验器检查文件和管道。
 
 ## 在 MoonBit 中使用
 
@@ -45,6 +45,19 @@ node steimpack.cjs decode stations.mseed --sid FDSN:IU_COLA_00_B_H_Z -o cola.i32
 
 样本中 College 有三处 1 微秒的时间偏差。`--tolerance-ns 1000` 可忽略含边界在内的这类偏差。事件给出源标识、当前记录的 UTC 起点与原始字节偏移。间断和重叠的 `deltaNs` 分别为正数和负数，以十进制字符串保留精度。最后一行汇总本次扫描。
 
+**提取事件窗口。** 下列命令从 Albuquerque 通道截取 06:32:00 至 06:32:10 UTC 的 200 个采样。起点包含在内，终点排除。`decode` 可直接输出供 NumPy 使用的小端 int32。`select` 复制含有任一命中采样的整条原始记录，保留字节序、校验和及附加信息，也适用于浮点波形。两条命令都支持只给一个时间边界。
+
+```sh
+node steimpack.cjs decode stations.mseed --sid FDSN:IU_ANMO_00_B_H_Z --from 2010-02-27T06:32:00Z --until 2010-02-27T06:32:10Z -o event.i32
+node steimpack.cjs select stations.mseed --sid FDSN:IU_ANMO_00_B_H_Z --from 2010-02-27T06:32:00Z --until 2010-02-27T06:32:10Z -o original-records.mseed
+```
+
+**盘点回补后的覆盖时段。** `availability` 读完整份档案后按来源和时间输出区间。重复记录只计一次，晚到的记录可以填平缺口。College 样本在 1 微秒容差下合为一个区间，实际覆盖 299.999999 秒，合并时跨过的两个缺口共计 2 微秒。程序分别写入 `coveredNs` 和 `bridgedNs`。
+
+```sh
+node steimpack.cjs availability tests/data/cola.mseed --tolerance-ns 1000
+```
+
 **导出样本。** 将整数波形交给 NumPy、绘图工具或其他处理程序。这个文件有 6,000 个小端四字节整数，按原始记录顺序排列。
 
 ```sh
@@ -66,7 +79,7 @@ node steimpack.cjs encode station.i32 -o continuous.mseed --sid FDSN:IU_ANMO_00_
 发布页提供 x86-64 和 ARM64 原生可执行文件。在 Ubuntu 22.04 上构建，使用系统的 glibc，运行时无需安装 MoonBit、Node.js 或 Python。以下命令按当前 CPU 选择压缩包并核对 SHA-256。[下载与校验和](https://github.com/kent131452777/steimpack/releases/latest)
 
 ```sh
-base=https://github.com/kent131452777/steimpack/releases/download/v0.2.0
+base=https://github.com/kent131452777/steimpack/releases/download/v0.3.0
 archive="steimcheck-linux-$(uname -m).tar.gz"
 curl -fsSLO "$base/$archive"
 curl -fsSLO "$base/SHA256SUMS"
@@ -80,7 +93,7 @@ sha256sum --check --ignore-missing SHA256SUMS && tar -xzf "$archive"
 
 | 能力 | 范围 |
 | --- | --- |
-| miniSEED 2.4 输入 | 固定头与 100、1000、1001 块，独立识别头部和数据字节序，应用时间修正 |
+| miniSEED 2 输入 | 128 字节至 16 MiB 的记录，独立识别头部和数据字节序，应用时间修正。可迁移 200/201 事件检测和 500 时钟异常信息 |
 | miniSEED 3 输入、输出 | CRC-32C、UTC 纳秒、采样率或周期、标志、发布版本、JSON 扩展头 |
 | 波形读取 | Steim-1、Steim-2、16 位和 32 位有符号 PCM |
 | 波形写入 | 大端 Steim-1、Steim-2 帧，带校验的 miniSEED 3 记录 |
