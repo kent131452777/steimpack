@@ -229,3 +229,104 @@ test "learned leap history is isolated by source and discarded with its baseline
     Overlap("A", -47520002000000000N),
   ])
 }
+
+///|
+test "a late leap label can put a previously contained record furthest ahead" {
+  let tracker = Tracker::new()
+  let before = record("A", 59, 5, year=2016, day=366, hour=23, minute=59)
+  let midnight = record("A", 0, 2, year=2017)
+  let leap = record("A", 60, 1, year=2016, day=366, hour=23, minute=59)
+  assert_eq(tracker.step(before), [])
+  assert_eq(tracker.step(midnight), [Overlap("A", -1500000000N)])
+  assert_eq(tracker.step(leap), [Overlap("A", -2000000000N)])
+  assert_eq(tracker.step(record("A", 1, 1, year=2017)), [])
+}
+
+///|
+test "chronological records retain one candidate per source across and within minutes" {
+  let tracker = Tracker::new()
+  for day in 1..<31 {
+    for minute in 0..<6 {
+      for second in [0, 30] {
+        ignore(tracker.step(record("A", second, 1, day~, minute~)))
+      }
+    }
+  }
+  assert_eq(tracker.sources.get("A").unwrap().candidates.length(), 1)
+}
+
+///|
+/// Half-second ticks from the start of the synthetic three-minute window.
+fn reference_start(r : @mseed.Record, marked : Array[Bool]) -> Int32 {
+  let mut seconds = r.header.minute * 60 + r.header.second
+  for minute in 0..<r.header.minute {
+    if marked[minute] {
+      seconds += 1
+    }
+  }
+  seconds * 2 + r.header.nanosecond / 500000000
+}
+
+///|
+test "streamed endpoints agree with replaying all earlier records under the known leap labels" {
+  let options = [
+    record("A", 59, 5),
+    record("A", 0, 2, minute=1),
+    record("A", 60, 1),
+    record("A", 1, 1, minute=1),
+    record("A", 59, 5, minute=1),
+    record("A", 0, 2, minute=2),
+    record("A", 60, 1, minute=1),
+    record("A", 1, 2, rate=1.0, minute=2),
+    record("A", 59, 63, rate=1.0, ns=500000000),
+    record("A", 0, 0),
+  ]
+  for stream in 0..<128 {
+    let tracker = Tracker::new()
+    let records : Array[@mseed.Record] = []
+    let marked = [false, false, false]
+    let mut seed = (stream + 1).reinterpret_as_uint()
+    for _ in 0..<32 {
+      seed = seed * 1664525U + 1013904223U
+      let choice = (seed >> 12) % options.length().reinterpret_as_uint()
+      let r = options[choice.reinterpret_as_int()]
+      if r.sample_count == 0 {
+        assert_true(tracker.step(r) is [Unassessed("A", _)])
+        records.clear()
+        marked.fill(false)
+        continue
+      }
+      if r.header.second == 60 {
+        marked[r.header.minute] = true
+      }
+      let wanted : Array[Event] = []
+      if records.last() is Some(last) {
+        let mut end = 0
+        for old in records {
+          let ticks_per_sample = if old.header.rate == 1.0 { 2 } else { 1 }
+          end = end.max(
+            reference_start(old, marked) + old.sample_count * ticks_per_sample,
+          )
+        }
+        let delta = @bigint.BigInt::from_int(reference_start(r, marked) - end) *
+          500000000N
+        if delta > 0N {
+          wanted.push(Gap("A", delta))
+        } else if delta < 0N {
+          wanted.push(Overlap("A", delta))
+        }
+        if last.header.rate != r.header.rate {
+          wanted.push(
+            RateChange(
+              "A",
+              previous_rate=last.header.rate,
+              sample_rate=r.header.rate,
+            ),
+          )
+        }
+      }
+      assert_eq(tracker.step(r), wanted)
+      records.push(r)
+    }
+  }
+}
