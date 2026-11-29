@@ -113,7 +113,7 @@ test('empty PCM encodes as an empty stream and help lists all commands', async (
   await adapter.runCli(encodeArgs, {}, { stdin: Readable.from([]), stdout: output.stream });
   assert.equal(output.bytes().length, 0);
   await adapter.runCli(['--help'], {}, { stdout: output.stream });
-  for (const command of ['encode', 'decode', 'inspect', 'repack', 'timeline']) {
+  for (const command of ['encode', 'decode', 'inspect', 'repack', 'timeline', 'select', 'availability']) {
     assert.match(output.bytes().toString(), new RegExp(`\\b${command}\\b`));
   }
 });

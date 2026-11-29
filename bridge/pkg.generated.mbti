@@ -2,15 +2,26 @@
 package "kent131452777/steimpack/bridge"
 
 import {
+  "kent131452777/steimpack",
   "kent131452777/steimpack/timeline",
 }
 
 // Values
 pub fn advance_header(String, Double) -> String
 
+pub fn availability_finish(@timeline.Availability) -> Iter[@timeline.AvailabilitySpan]
+
+pub fn availability_next(Iter[@timeline.AvailabilitySpan]) -> String
+
+pub fn availability_step(@timeline.Availability, Bytes) -> String
+
 pub fn check_split_extras(String) -> Unit
 
+pub fn create_availability(Double) -> @timeline.Availability
+
 pub fn create_timeline(Double) -> @timeline.Tracker
+
+pub fn create_window(String, String) -> @steimpack.TimeWindow
 
 pub fn header_json(Bytes) -> String
 
@@ -21,6 +32,10 @@ pub fn record_length(Bytes) -> Int32
 pub fn timeline_step(@timeline.Tracker, Bytes) -> String
 
 pub fn unpack(Bytes) -> FixedArray[Int32]
+
+pub fn window_contains_record(@steimpack.TimeWindow, Bytes) -> Bool
+
+pub fn window_samples(@steimpack.TimeWindow, Bytes) -> FixedArray[Int32]
 
 // Errors
 
