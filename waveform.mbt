@@ -99,15 +99,7 @@ pub fn samples_range(
   start : Int32,
   end : Int32,
 ) -> Array[Int32] raise WaveformError {
-  let layout = sample_layout(record)
-  guard start >= 0 && start <= end && end <= record.sample_count else {
-    raise InvalidWaveform(
-      "invalid sample range [\{start}, \{end}) for \{record.sample_count} samples",
-    )
-  }
-  match layout {
-    HeaderOnly => []
-    Pcm(size) => pcm(record.payload, start, end, size, record.little_endian)
+  match sample_layout(record) {
     Steim(format) =>
       @codec.decode_range(
         format,
@@ -119,6 +111,21 @@ pub fn samples_range(
       ) catch {
         e => raise InvalidWaveform(e.to_string())
       }
+    layout => {
+      guard start >= 0 && start <= end && end <= record.sample_count else {
+        let error : @codec.SampleRangeError = @codec.InvalidSampleRange(
+          start,
+          end,
+          record.sample_count,
+        )
+        raise InvalidWaveform(Show::to_string(error))
+      }
+      if layout is Pcm(size) {
+        pcm(record.payload, start, end, size, record.little_endian)
+      } else {
+        []
+      }
+    }
   }
 }
 

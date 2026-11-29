@@ -217,3 +217,15 @@ test "clipped PCM validates the complete extent and respects both byte orders" {
   }
   assert_eq(samples_range(v3, 3, 3), [])
 }
+
+///|
+test "full-record decoding retains the Steim count diagnostic for an invalid constructed record" {
+  let base = opaque_record(window_start(), 20.0, 1)
+  for encoding in [10, 11] {
+    let invalid = { ..base, encoding, sample_count: -1, }
+    assert_eq(
+      waveform_error(invalid),
+      Some("sample count -1 exceeds the frame capacity or supported range"),
+    )
+  }
+}

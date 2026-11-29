@@ -41,9 +41,21 @@ test "clipping reports invalid packed words after the requested samples and reje
   let valid = test_words([0x01000000, 5, 11, 0x00010203])
   for range in [(-1, 2), (3, 2), (0, 5)] {
     let (start, end) = range
-    assert_true(
-      (Some(decode_range(Steim1, valid, 4, start, end)) catch { _ => None })
-      is None,
+    let result = Ok(decode_range(Steim1, valid, 4, start, end)) catch {
+      e => Err(e)
+    }
+    guard result is Err(error) else { fail("expected a sample range error") }
+    guard error is InvalidSampleRange(actual_start, actual_end, count) else {
+      fail(error.to_string())
+    }
+    assert_eq((actual_start, actual_end, count), (start, end, 4))
+    assert_eq(
+      error.to_string(),
+      "invalid sample range [\{start}, \{end}) for 4 samples",
     )
   }
+  assert_true(
+    (Ok(decode_range(Steim1, valid, -1, 0, -1)) catch { e => Err(e) })
+    is Err(InvalidSampleCount(-1)),
+  )
 }

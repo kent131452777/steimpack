@@ -12,12 +12,17 @@ pub(all) enum Encoding {
 pub(all) suberror CodecError {
   InvalidPayloadLength(Int32)
   InvalidSampleCount(Int32)
-  InvalidSampleRange(Int32, Int32, Int32)
   InvalidFrameBudget(Int32)
   InvalidFrameControl(Int32)
   ReservedSteim2Mode(Int32, Int32, Int32, Int32)
   TooFewDifferences(Int32, Int32)
   ReverseConstantMismatch(Int32, Int32)
+}
+
+///|
+/// Bounds supplied to the clipped decoder must be within the declared count.
+pub(all) suberror SampleRangeError {
+  InvalidSampleRange(Int32, Int32, Int32)
 }
 
 ///|
