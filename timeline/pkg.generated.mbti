@@ -2,6 +2,7 @@
 package "kent131452777/steimpack/timeline"
 
 import {
+  "kent131452777/steimpack",
   "kent131452777/steimpack/mseed",
   "moonbitlang/core/bigint",
   "moonbitlang/core/debug",
@@ -12,6 +13,20 @@ import {
 // Errors
 
 // Types and methods
+type Availability
+pub fn Availability::finish(Self) -> Iter[AvailabilitySpan]
+pub fn Availability::new(tolerance_ns? : UInt64) -> Self
+pub fn Availability::step(Self, @mseed.Record) -> String?
+
+#derive(Eq)
+pub(all) struct AvailabilitySpan {
+  source_id : String
+  start : @steimpack.SampleTime
+  end_exclusive : @steimpack.SampleTime
+  covered_ns : @bigint.BigInt
+  bridged_ns : @bigint.BigInt
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Event {
   Gap(String, @bigint.BigInt)

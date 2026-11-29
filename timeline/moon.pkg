@@ -3,4 +3,5 @@ import {
   "kent131452777/steimpack/mseed",
   "moonbitlang/core/bigint",
   "moonbitlang/core/debug",
+  "moonbitlang/core/hashset",
 }
