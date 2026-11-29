@@ -103,13 +103,20 @@ function optionsFor(argv, core) {
     throw new Error('--sid requires 1 to 255 printable ASCII bytes');
   }
   if (command !== 'encode' && sourceIds.length) parsed.sourceIds = new Set(sourceIds);
-  if (values.from || values.until) {
+  // Without an ID filter, select validates even an unbounded raw copy through the window reader.
+  if (values.from || values.until || (command === 'select' && !parsed.sourceIds)) {
     const bound = key => {
       if (!values[key]) return '';
       if (values[key].length !== 1) throw new Error(`--${key} specified more than once`);
       return JSON.stringify(parseStart(values[key][0], `--${key}`));
     };
-    parsed.window = core.createWindow(bound('from'), bound('until'));
+    const from = bound('from');
+    const until = bound('until');
+    try {
+      parsed.window = core.createWindow(from, until);
+    } catch (error) {
+      throw new Error(`invalid --from/--until window: ${error.message}`, { cause: error });
+    }
   }
   if (values['tolerance-ns'] !== undefined) {
     const text = values['tolerance-ns'];
@@ -327,8 +334,7 @@ async function* availability(records, toleranceNs, core) {
 
 async function* convert(input, options, core) {
   let records = readRecords(input, core.recordLength);
-  if (options.sourceIds || options.command === 'inspect' || options.command === 'repack' ||
-      (options.command === 'select' && !options.window)) {
+  if (options.sourceIds || options.command === 'inspect' || options.command === 'repack') {
     records = recordsWithHeaders(records, options.sourceIds, core);
   }
   if (options.command === 'timeline') {
