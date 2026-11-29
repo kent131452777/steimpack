@@ -277,11 +277,14 @@ async function writeFileAtomically(filename, chunks) {
   }
   if (previous && !previous.isFile()) throw new Error(`output must be a regular file: ${filename} (use - for standard output)`);
   const temp = path.join(path.dirname(target), `.steimpack-${randomUUID()}.tmp`);
-  const file = await fs.open(temp, 'wx', previous ? previous.mode & 0o777 : 0o666);
+  const mode = previous ? previous.mode & 0o777 : 0o666;
+  const file = await fs.open(temp, 'wx', mode);
   let renamed = false;
   try {
     try {
       for await (const chunk of chunks) await file.writeFile(chunk);
+      // POSIX masks the creation mode with umask. Restore the existing file's rwx bits before replacement.
+      if (previous && process.platform !== 'win32') await file.chmod(mode);
     } finally {
       await file.close();
     }
