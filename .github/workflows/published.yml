@@ -59,6 +59,15 @@ jobs:
           cat tests/data/station.mseed tests/data/cola.mseed | node _build/download/steimpack.cjs decode --sid FDSN:IU_COLA_00_B_H_Z > _build/cola.i32
           echo '674d365380f41e63084bf3d9fafaf8362830250757a41522af739aed76e127fd  _build/cola.i32' | sha256sum --check
           node _build/download/steimpack.cjs timeline tests/data/cola.mseed --tolerance-ns 1000 | jq -se 'length == 1 and .[0].records == 16 and .[0].gaps == 0 and .[0].overlaps == 0'
+      - name: Exercise the published UTC window, raw selection and coverage inventory
+        run: |
+          cli=_build/download/steimpack.cjs
+          node "$cli" decode tests/data/station.mseed --from 2010-02-27T06:32:00Z --until 2010-02-27T06:32:10Z -o _build/event.i32
+          echo 'ad3bc6c57e66336132b2e8e056e2b1178e13cbb5723ef7ecb45dd1ed8e930489  _build/event.i32' | sha256sum --check
+          cat tests/data/station.mseed tests/data/cola.mseed | node "$cli" select --sid FDSN:IU_COLA_00_B_H_Z | cmp - tests/data/cola.mseed
+          cat tests/data/cola.mseed tests/data/cola.mseed | node "$cli" availability --tolerance-ns 1000 | jq -se '
+            length == 2 and .[0].kind == "span" and .[0].coveredNs == "299999999000" and .[0].bridgedNs == "2000" and
+            .[1] == {"kind":"summary","records":32,"coveredSources":1,"spans":1,"unassessed":0}'
       - uses: hustcer/setup-moonbit@9199da0ab63ea0c0bab1dc15f03d76e17ed4f75f
         with:
           version: '1.0.0-rc1+3c0520448'
