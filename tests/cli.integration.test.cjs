@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { Readable, Writable } = require('node:stream');
 const test = require('node:test');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const binary = path.resolve(__dirname, '../dist/steimpack.cjs');
 const stationFixture = path.join(__dirname, 'data', 'station.mseed');
@@ -80,7 +81,7 @@ test('PCM chunk boundaries produce identical Steim-1 records, including both sig
 
 test('repack changes compression in place and rejects a damaged tail without replacing a destination', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'steimpack-files-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }));
   const source = path.join(dir, 'wave.ms');
   const dest = path.join(dir, 'wave.i32');
   const raw = pcm(Array.from({ length: 191 }, (_, i) => i * (i - 4)));
@@ -98,7 +99,17 @@ test('repack changes compression in place and rejects a damaged tail without rep
   await writeFile(dest, 'previous destination');
   await assert.rejects(cli(['decode', source, dest]), /CRC|checksum/i);
   assert.equal(await readFile(dest, 'utf8'), 'previous destination');
-  assert.deepEqual((await readdir(dir)).sort(), ['wave.i32', 'wave.ms']);
+  const expected = ['wave.i32', 'wave.ms'];
+  let names = (await readdir(dir)).sort();
+  // Windows can briefly enumerate a deleted temporary file after all handles close.
+  if (process.platform === 'win32') {
+    for (let retry = 0; retry < 10; retry++) {
+      if (names.length <= expected.length || !expected.every(name => names.includes(name))) break;
+      await delay(20);
+      names = (await readdir(dir)).sort();
+    }
+  }
+  assert.deepEqual(names, expected);
 });
 
 test('standalone executable streams standard input and reports malformed input on standard error', () => {
