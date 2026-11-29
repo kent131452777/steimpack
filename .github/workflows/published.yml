@@ -1,0 +1,74 @@
+name: Published install
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published version tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - name: Download public assets and check their digests
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          mkdir -p _build/download
+          cd _build/download
+          base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG"
+          tarball="steimcheck-linux-${{ matrix.arch }}.tar.gz"
+          for asset in SHA256SUMS steimpack.cjs "$tarball"; do
+            curl --fail --show-error --silent --location --retry 4 --remote-name "$base/$asset"
+          done
+          for asset in steimpack.cjs "$tarball"; do
+            awk -v file="$asset" '$2 == file {print; found++} END {if (found != 1) exit 1}' SHA256SUMS | sha256sum --check --strict
+          done
+          tar -xzf "$tarball"
+      - name: Run the downloaded executable in minimal Debian with networking disabled
+        run: |
+          cd _build/download
+          docker run --rm --network none -v "$PWD:/bincheck:ro" -v "$GITHUB_WORKSPACE/tests/data:/samples:ro" debian:bookworm-slim sh -ec '
+            if command -v node || command -v python3 || command -v moon; then exit 1; fi
+            /bincheck/steimcheck /samples/station.mseed
+            /bincheck/steimcheck < /samples/cola.mseed
+          ' > checked.jsonl
+          jq -se 'length == 2 and .[0] == {"records":15,"samples":6000,"bytes":7680,"mode":"waveform"} and .[1] == {"records":16,"samples":6000,"bytes":8192,"mode":"waveform"}' checked.jsonl
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check released channel extraction against libmseed's PCM digest
+        run: |
+          cat tests/data/station.mseed tests/data/cola.mseed | node _build/download/steimpack.cjs decode --sid FDSN:IU_COLA_00_B_H_Z > _build/cola.i32
+          echo '674d365380f41e63084bf3d9fafaf8362830250757a41522af739aed76e127fd  _build/cola.i32' | sha256sum --check
+          node _build/download/steimpack.cjs timeline tests/data/cola.mseed --tolerance-ns 1000 | jq -se 'length == 1 and .[0].records == 16 and .[0].gaps == 0 and .[0].overlaps == 0'
+      - uses: hustcer/setup-moonbit@9199da0ab63ea0c0bab1dc15f03d76e17ed4f75f
+        with:
+          version: '1.0.0-rc1+3c0520448'
+          core-version: '1.0.0-rc1+3c0520448'
+      - name: Install the exact public MoonCakes package and run a native consumer
+        run: python3 tests/published_consumer.py "${TAG#v}"
