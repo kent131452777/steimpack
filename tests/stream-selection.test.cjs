@@ -101,7 +101,7 @@ test('legacy records match their normalized source ID beside miniSEED 3 records'
   assert.equal(samples.readInt32LE(), -47237);
 });
 
-test('timeline compares successive records per source and reports original offsets for every event kind', async () => {
+test('timeline reports the original offset and arriving UTC start for every event kind', async () => {
   const a = record(north, 0, [1]);
   const b = record(east, 1, [2], { rate: 2 });
   const gap = record(north, 1, [3], { nanosecond: 2 });
@@ -113,14 +113,20 @@ test('timeline compares successive records per source and reports original offse
   const atOverlap = atGap + gap.length;
   const atChange = atOverlap + overlap.length;
   const [first, second, change1, change2, unassessed, summary] = lines(await cli(['timeline'], records));
-  assert.deepEqual(first, { kind: 'gap', sourceId: north, offset: atGap, deltaNs: '2' });
-  assert.deepEqual(second, { kind: 'overlap', sourceId: east, offset: atOverlap, deltaNs: '-1000000001' });
+  assert.deepEqual(first, {
+    kind: 'gap', sourceId: north, offset: atGap, start: '2024-01-01T00:00:01.000000002Z', deltaNs: '2',
+  });
+  assert.deepEqual(second, {
+    kind: 'overlap', sourceId: east, offset: atOverlap, start: '2024-01-01T00:00:00.499999999Z', deltaNs: '-1000000001',
+  });
   const changeEvents = [change1, change2];
+  const changeStart = '2024-01-01T00:00:02.000000005Z';
   assert.deepEqual(changeEvents.find(event => event.kind === 'gap'),
-    { kind: 'gap', sourceId: north, offset: atChange, deltaNs: '3' });
+    { kind: 'gap', sourceId: north, offset: atChange, start: changeStart, deltaNs: '3' });
   assert.deepEqual(changeEvents.find(event => event.kind === 'rate_change'),
-    { kind: 'rate_change', sourceId: north, offset: atChange, previousRate: 1, sampleRate: 2 });
-  assert.deepEqual([unassessed.kind, unassessed.sourceId, unassessed.offset], ['unassessed', east, atChange + change.length]);
+    { kind: 'rate_change', sourceId: north, offset: atChange, start: changeStart, previousRate: 1, sampleRate: 2 });
+  assert.deepEqual([unassessed.kind, unassessed.sourceId, unassessed.offset, unassessed.start],
+    ['unassessed', east, atChange + change.length, '2024-01-01T00:00:04.000000000Z']);
   assert.ok(typeof unassessed.reason === 'string' && unassessed.reason.length > 0);
   assert.deepEqual(summary, { kind: 'summary', records: 6, gaps: 2, overlaps: 1, rateChanges: 1, unassessed: 1 });
 

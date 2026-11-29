@@ -95,10 +95,10 @@ def check_timeline(binary, records, tolerance, sid=None):
         if r.sid in end_by_source:
             delta = r.start - end_by_source[r.sid]
             if abs(delta) > tolerance:
-                expected.append(("gap" if delta > 0 else "overlap", r.sid, offset, delta))
+                expected.append(("gap" if delta > 0 else "overlap", r.sid, offset, delta, r.start))
         end_by_source[r.sid] = max(end_by_source.get(r.sid, r.stop), r.stop)
     assert all(isinstance(e["deltaNs"], str) for e in events)
-    actual = [(e["kind"], e["sourceId"], e["offset"], int(e["deltaNs"])) for e in events]
+    actual = [(e["kind"], e["sourceId"], e["offset"], int(e["deltaNs"]), utc_ns(e["start"])) for e in events]
     assert actual == expected, (actual, expected)
     assert summary == {
         "kind": "summary", "records": selected, "gaps": sum(e[0] == "gap" for e in expected),

@@ -28,7 +28,8 @@ const HELP = `Usage: steimpack COMMAND [INPUT [OUTPUT]] [options]
   -h, --help            Show this help
 
 Encode requires --sid (e.g. FDSN:XX_TEST__B_H_Z), --start and --rate. Empty sample input produces an empty stream.
-Timeline compares records in input order within each source and ends with a JSON summary.
+Timeline compares records in input order within each source. Each event includes the record's UTC start
+and input byte offset. The last line summarizes the selected records.
 Repack preserves source record boundaries. On splits, FDSN.Sequence stays on the first
 fragment and FDSN.DataQuality and FDSN.Time.Quality follow each fragment. Other extra
 headers require a single output record. Unmapped legacy blockettes prevent repacking.
@@ -264,16 +265,17 @@ async function* timeline(records, toleranceNs, core) {
   const tracker = core.createTimeline(toleranceNs);
   const summary = { kind: 'summary', records: 0, gaps: 0, overlaps: 0, rateChanges: 0, unassessed: 0 };
   const counters = { gap: 'gaps', overlap: 'overlaps', rate_change: 'rateChanges', unassessed: 'unassessed' };
-  for await (const { bytes, offset } of records) {
-    let events;
+  for await (const { bytes, offset, header } of records) {
     try {
-      events = JSON.parse(core.timelineStep(tracker, bytes));
+      const events = JSON.parse(core.timelineStep(tracker, bytes));
+      summary.records++;
+      if (events.length === 0) continue;
+      const start = formatStart(header ?? JSON.parse(core.headerJson(bytes)));
+      for (const event of events) {
+        summary[counters[event.kind]]++;
+        yield `${JSON.stringify({ ...event, offset, start })}\n`;
+      }
     } catch (error) { throw recordError(offset, error); }
-    summary.records++;
-    for (const event of events) {
-      summary[counters[event.kind]]++;
-      yield `${JSON.stringify({ ...event, offset })}\n`;
-    }
   }
   yield `${JSON.stringify(summary)}\n`;
 }
