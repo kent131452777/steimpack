@@ -1,6 +1,6 @@
 # SteimPack
 
-SteimPack 是一个纯 MoonBit 整数波形编解码库，支持 miniSEED 2 和 3、Steim-1 和 Steim-2。可以从多台站档案中截取事件前后的采样，核对补传后的最终覆盖时段，或将旧记录迁移为 miniSEED 3。Linux 用户可直接下载原生校验器检查文件和管道。
+SteimPack 用 MoonBit 读取 miniSEED 2 和 3 波形档案、写出 miniSEED 3，支持 Steim 压缩、整数和 IEEE 浮点采样。可按台站和 UTC 时段提取采样，导出带时间戳的 CSV，核对档案补传后的覆盖范围，或将旧记录保留原编码迁移为 miniSEED 3。Windows 和 Linux 用户均可直接下载原生校验器检查文件和管道。
 
 ## 在 MoonBit 中使用
 
@@ -19,7 +19,7 @@ import {
 }
 ```
 
-`@mseed.parse(bytes)` 读取一条记录并校验 miniSEED 3 的 CRC-32C。`@wave.samples(record)` 返回有符号整数采样，`@wave.verify_samples(record)` 可在不保留解码数组的情况下检查整个波形。`@timeline.Tracker::new()` 创建时间轴，每次调用 `tracker.step(record)` 返回该来源的连续性事件。写入时，`@wave.pack_record` 返回编码后的字节和实际消耗的点数，遇到 Steim-2 无法表示的跃变时从下一条记录重新开始。[跨午夜读写示例](examples/records/main.mbt) · [MoonCakes API](https://mooncakes.io/docs/kent131452777/steimpack)
+`@mseed.parse(bytes)` 读取一条记录并核对 miniSEED 3 的 CRC-32C。`@wave.samples(record)` 返回整数采样；对包含整数和浮点数的档案，可用 `@wave.samples_f64(record)` 统一读取，或用 `@wave.samples_f64_range(record, first, end)` 只保留指定范围。`@wave.verify_samples(record)` 检查整个波形，无需保存解码数组。`@wave.migrate_record(record)` 将一条数值记录转换成一条 miniSEED 3 记录。[跨午夜读写示例](examples/records/main.mbt) · [MoonCakes API](https://mooncakes.io/docs/kent131452777/steimpack)
 
 ```sh
 moon run examples/records --target js
@@ -64,28 +64,30 @@ node steimpack.cjs select tests/data/station.mseed --from 2010-02-27T06:32:00Z -
 node steimpack.cjs availability tests/data/cola.mseed --tolerance-ns 1000
 ```
 
-**导出样本。** 将整数波形交给 NumPy、绘图工具或其他处理程序。这个文件有 6,000 个小端四字节整数，按原始记录顺序排列。
+**导出带时间的采样表。** CSV 的三列是 `source_id,time_utc,value`。同一张表可包含多个通道，时间精确到纳秒，采样值保留档案自身的单位。下例把 10 秒钟的 200 行采样交给电子表格或绘图程序，还可用 `f64le` 将整段整数或浮点波形读入 NumPy。
 
 ```sh
-node steimpack.cjs decode tests/data/station.mseed -o station.i32
-python -c "import numpy as np; x=np.fromfile('station.i32', dtype='<i4'); print(len(x), x.min(), x.max())"
+node steimpack.cjs decode tests/data/station.mseed --from 2010-02-27T06:32:00Z --until 2010-02-27T06:32:10Z --format csv -o event.csv
+node steimpack.cjs decode tests/data/station.mseed --format f64le -o station.f64
+python -c "import numpy as np; print(np.fromfile('station.f64', dtype='<f8').shape)"
 ```
 
-**迁移或重新编码。** 迁移已有档案时，每条源记录独立转换，保留台站标识、起点和记录间间断。从连续的原始采样开始时，提供台站标识、UTC 起点与采样率。
+**迁移或重新编码。** `repack --encoding preserve` 每读入一条数值记录就写出一条 miniSEED 3 记录，保留原编码、采样位模式和时间边界，包括浮点 NaN 的原始位和负零。对已有整数档案也可显式选择 Steim-1 或 Steim-2 重新压缩。从连续的原始整数采样开始时，提供台站标识、UTC 起点与采样率。
 
 ```sh
-node steimpack.cjs repack tests/data/station.mseed -o station-v3.mseed --encoding steim2
+node steimpack.cjs repack tests/data/station.mseed --encoding preserve -o station-v3.mseed
+node steimpack.cjs decode tests/data/station.mseed -o station.i32
 node steimpack.cjs encode station.i32 -o continuous.mseed --sid FDSN:IU_ANMO_00_B_H_Z --start 2010-02-27T06:30:00.019538Z --rate 20 --encoding steim1
 ```
 
-`--frames N` 限制单条输出记录的 64 字节帧数，默认 63。省略文件名或使用 `-` 可读写标准流。输出到文件时，整个操作成功后才替换目标文件。写到标准输出时，出错前已输出的记录可能已被下游读取。
+重新压缩时，`--frames N` 限制单条输出记录的 64 字节帧数，默认 63。省略文件名或使用 `-` 可读写标准流。输出到文件时，整个操作成功后才替换目标文件。写到标准输出时，出错前已输出的记录可能已被下游读取。
 
-## 在 Linux 上校验档案
+## 用原生程序校验档案
 
-发布页提供 x86-64 和 ARM64 原生可执行文件。在 Ubuntu 22.04 上构建，使用系统的 glibc，运行时无需安装 MoonBit、Node.js 或 Python。以下命令按当前 CPU 选择压缩包并核对 SHA-256。[下载与校验和](https://github.com/kent131452777/steimpack/releases/latest)
+Linux 版提供 x86-64 和 ARM64 原生可执行文件，在 Ubuntu 22.04 上构建，使用系统的 glibc。以下命令按当前 CPU 选择压缩包并核对 SHA-256。[下载与校验和](https://github.com/kent131452777/steimpack/releases/latest)
 
 ```sh
-base=https://github.com/kent131452777/steimpack/releases/download/v0.3.0
+base=https://github.com/kent131452777/steimpack/releases/download/v0.4.0
 archive="steimcheck-linux-$(uname -m).tar.gz"
 curl -fsSLO "$base/$archive"
 curl -fsSLO "$base/SHA256SUMS"
@@ -93,17 +95,30 @@ sha256sum --check --ignore-missing SHA256SUMS && tar -xzf "$archive"
 ./steimcheck tests/data/station.mseed
 ```
 
-这份样本的结果是 `{"records":15,"samples":6000,"bytes":7680,"mode":"waveform"}`。也可以把记录送入 `./steimcheck -`。遇到损坏记录时，程序以非零状态退出，并在标准错误报告字节位置。默认检查整数波形，包含压缩数据的末样本 Xn。对包含其他编码的档案可用 `--headers-only` 检查记录结构和 miniSEED 3 校验和。
+Windows x64 版可在 PowerShell 中下载、校验和运行。校验器使用操作系统自带组件，支持包含中文或空格的路径。
+
+```powershell
+$base = 'https://github.com/kent131452777/steimpack/releases/download/v0.4.0'
+$name = 'steimcheck-windows-x86_64.zip'
+Invoke-WebRequest "$base/$name" -OutFile $name
+Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
+$hex = (Get-FileHash $name -Algorithm SHA256).Hash.ToLowerInvariant()
+if ((Get-Content SHA256SUMS) -cnotcontains "$hex  $name") { throw 'SHA-256 mismatch' }
+Expand-Archive $name -DestinationPath steimcheck-win
+.\steimcheck-win\steimcheck.exe tests\data\station.mseed
+```
+
+这份样本的结果是 `{"records":15,"samples":6000,"bytes":7680,"mode":"waveform"}`。也可以将二进制记录送入程序的标准输入。默认检查整数与浮点载荷长度，以及 Steim 压缩波形的末样本 Xn。遇到损坏记录时，程序以非零状态退出，并在标准错误报告字节位置。对其他编码可用 `--headers-only` 检查记录结构和 miniSEED 3 校验和。
 
 ## 格式与验证
 
 | 能力 | 范围 |
 | --- | --- |
-| miniSEED 2 输入 | 128 字节至 16 MiB 的记录，独立识别头部和数据字节序，应用时间修正。可迁移 200/201 事件检测和 500 时钟异常信息 |
+| miniSEED 2 输入 | 128 字节至 16 MiB 的记录，独立识别头部和数据字节序，应用时间修正。迁移 200/201 事件检测、300/310/320/390/395 校准和 500 时钟异常信息 |
 | miniSEED 3 输入、输出 | CRC-32C、UTC 纳秒、采样率或周期、标志、发布版本、JSON 扩展头 |
-| 波形读取 | Steim-1、Steim-2、16 位和 32 位有符号 PCM |
-| 波形写入 | 大端 Steim-1、Steim-2 帧，带校验的 miniSEED 3 记录 |
+| 波形读取 | Steim-1、Steim-2、16/32 位有符号 PCM、IEEE binary32 和 binary64 |
+| 波形写入 | 保留六种数值编码迁移到 miniSEED 3，或将整数采样压缩为 Steim-1、Steim-2 |
 | 连续性检查 | 不同来源分别跟踪，支持重复与乱序记录、采样率或周期变化、纳秒容差 |
-| 兼容性验证 | FDSN 官方样本、四组传统字节序样本、两个真实台站、每种编码一百万点的独立解码 |
+| 兼容性验证 | FDSN 官方样本、传统字节序组合、三个台站的波形或校准记录，以及 Steim-1、Steim-2 各一百万点的独立解码 |
 
 [逐项支持范围与边界](docs/format.md) · [构建、复现验证及数据来源](docs/verification.md) · [MIT 许可证](LICENSE)

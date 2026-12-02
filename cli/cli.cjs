@@ -40,9 +40,9 @@ and input byte offset. The last line summarizes the selected records.
 Availability merges coverage after the last record and sorts spans by source ID and start. Each span
 reports coveredNs and bridgedNs as decimal strings. A summary follows the final span.
 CSV columns are source_id,time_utc,value. Floating-point inputs work with f64le and csv.
-Repack with --encoding preserve keeps the waveform encoding and record boundaries. For Steim
-recompression, FDSN.Sequence stays on the first
-fragment and FDSN.DataQuality and FDSN.Time.Quality follow each fragment. Other extra
+Repack with --encoding preserve keeps the waveform encoding and record boundaries. On Steim
+recompression, FDSN.Sequence stays on the first fragment. FDSN.DataQuality and FDSN.Time.Quality
+follow each fragment. Other extra
 headers require a single output record. Unmapped legacy blockettes prevent repacking.
 `;
 
