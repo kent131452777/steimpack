@@ -1,19 +1,20 @@
 """Acquire and verify the reference corpus used by the interoperability tests."""
+from email.utils import parsedate_to_datetime
 from hashlib import sha256
 from pathlib import Path
 from shutil import copyfile
-from time import sleep
-from urllib.error import URLError
+from time import sleep, time
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-FDSN = "https://docs.fdsn.org/projects/miniseed3/en/latest/_downloads/"
+FDSN = "https://raw.githubusercontent.com/FDSN/miniSEED3/b306f6ccb6900afef195ba37c7263568f8531c24/reference-data/"
 LIBMSEED = "https://raw.githubusercontent.com/EarthScope/libmseed/deb2146d3c0bffb5f86f070a24ccdf683fffffa6/test/data/"
 STATION = "https://service.earthscope.org/fdsnws/dataselect/1/query?net=IU&sta=ANMO&loc=00&cha=BHZ&start=2010-02-27T06:30:00.000&end=2010-02-27T06:35:00.000"
 FILES = {
-    "s1.mseed3": (FDSN + "c90a6fa16641c8f760b408297987eb4e/reference-sinusoid-steim1.mseed3", "539b4857e12043a3f0170bbd16aef2db3eafe1e7c476fd542594097533ead22d"),
-    "s1.json": (FDSN + "8d7be9aca12c4f27970d7fdd1030fd4e/reference-sinusoid-steim1.json", "4bb09e4020585be590b449075997614e1310506bfeaaf0fd79a9079f455bba8c"),
-    "s2.mseed3": (FDSN + "7726fd31d0dac9059dc0f31d88e44c99/reference-sinusoid-steim2.mseed3", "7ddcae1b95f18accb4641f596e9670ce50734c5b7a386fc4e3a4677f4ca21437"),
-    "s2.json": (FDSN + "9bad088d31f1e86d9922d0d07539373d/reference-sinusoid-steim2.json", "825555acf6a18bbd7d6e72a5ad42910defd2b2e3b9a0e9380b8780963ba660c3"),
+    "s1.mseed3": (FDSN + "reference-sinusoid-steim1.mseed3", "539b4857e12043a3f0170bbd16aef2db3eafe1e7c476fd542594097533ead22d"),
+    "s1.json": (FDSN + "reference-sinusoid-steim1.json", "4bb09e4020585be590b449075997614e1310506bfeaaf0fd79a9079f455bba8c"),
+    "s2.mseed3": (FDSN + "reference-sinusoid-steim2.mseed3", "7ddcae1b95f18accb4641f596e9670ce50734c5b7a386fc4e3a4677f4ca21437"),
+    "s2.json": (FDSN + "reference-sinusoid-steim2.json", "825555acf6a18bbd7d6e72a5ad42910defd2b2e3b9a0e9380b8780963ba660c3"),
     "station.mseed": (STATION, "c536794e4aaac4797971371eec79ab1b07b7ee17cf236109777c7ead72fe0a55"),
     "cola.mseed": (STATION.replace("sta=ANMO", "sta=COLA"), "5066e858a7bf932e9f2d2d58c6ddcbbea87be200c5fef47dad3b08aed3e9948f"),
 }
@@ -65,6 +66,34 @@ NUMERIC_FILES = {
 }
 
 
+def retry_seconds(value, default):
+    if not value:
+        return default
+    if value.isascii() and value.isdecimal():
+        return int(value)
+    try:
+        return max(0, parsedate_to_datetime(value).timestamp() - time())
+    except (OverflowError, TypeError, ValueError):
+        return default
+
+
+def fetch(url):
+    request = Request(url, headers={"User-Agent": "SteimPack reference tests"})
+    for attempt in range(4):
+        try:
+            with urlopen(request, timeout=30) as response:
+                return response.read()
+        except (TimeoutError, URLError) as error:
+            delay = 5 * 2 ** attempt
+            if isinstance(error, HTTPError):
+                if error.code not in (408, 429, 500, 502, 503, 504):
+                    raise RuntimeError(f"{url}: {error}") from error
+                delay = retry_seconds(error.headers.get("Retry-After"), delay)
+            if attempt == 3 or delay > 90:
+                raise RuntimeError(f"{url}: {error}") from error
+            sleep(delay)
+
+
 def acquire(cache: Path, files=FILES) -> Path:
     cache.mkdir(parents=True, exist_ok=True)
     for name, (url, digest) in files.items():
@@ -74,16 +103,7 @@ def acquire(cache: Path, files=FILES) -> Path:
             if station.is_file():
                 copyfile(station, dest)
             else:
-                request = Request(url, headers={"User-Agent": "SteimPack reference tests"})
-                for attempt in range(3):
-                    try:
-                        with urlopen(request, timeout=30) as response:
-                            data = response.read()
-                        break
-                    except (TimeoutError, URLError):
-                        if attempt == 2:
-                            raise
-                        sleep(2 ** attempt)
+                data = fetch(url)
                 if sha256(data).hexdigest() != digest:
                     raise ValueError(f"reference download changed: {name}")
                 dest.write_bytes(data)

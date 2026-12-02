@@ -57,10 +57,12 @@ jobs:
       - run: node tools/bundle-cli.cjs _build/js/release/build/bridge/bridge.js dist/steimpack.cjs
       - run: node --test tests/cli.test.cjs tests/cli.integration.test.cjs tests/linux-files.test.cjs tests/stream-selection.test.cjs tests/archive-queries.test.cjs
       - run: python -m pip install -r tests/requirements.txt
+      - run: python tests/reference_fetch_test.py
       - uses: actions/cache@v4
         with:
           path: _build/reference-data
           key: reference-data-${{ hashFiles('tests/reference_data.py') }}
+          enableCrossOsArchive: true
       - run: python tests/interop.py --report _build/interop.json
       - name: Compare mixed-version station selection and timeline against libmseed
         shell: bash
