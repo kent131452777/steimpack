@@ -29,7 +29,15 @@ pub fn create_timeline(Double) -> @timeline.Tracker
 
 pub fn create_window(String, String) -> @steimpack.TimeWindow
 
+pub fn csv_next(Iter[String]) -> String
+
+pub fn csv_rows(@steimpack.TimeWindow, Bytes) -> Iter[String]
+
+pub fn float64_samples(@steimpack.TimeWindow, Bytes) -> Bytes
+
 pub fn header_json(Bytes) -> String
+
+pub fn migrate_record(Bytes) -> Bytes
 
 pub fn pack(FixedArray[Int32], Int32, Int32, Int32, String) -> Bytes
 
