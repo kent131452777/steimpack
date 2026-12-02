@@ -68,9 +68,44 @@ jobs:
           cat tests/data/cola.mseed tests/data/cola.mseed | node "$cli" availability --tolerance-ns 1000 | jq -se '
             length == 2 and .[0].kind == "span" and .[0].coveredNs == "299999999000" and .[0].bridgedNs == "2000" and
             .[1] == {"kind":"summary","records":32,"coveredSources":1,"spans":1,"unassessed":0}'
+      - name: Verify float conversion, CSV and the downloaded native waveform checker
+        if: hashFiles('tests/released_numeric.py') != ''
+        run: python3 tests/released_numeric.py --cli _build/download/steimpack.cjs --native _build/download/steimcheck
       - uses: hustcer/setup-moonbit@9199da0ab63ea0c0bab1dc15f03d76e17ed4f75f
         with:
           version: '1.0.0-rc1+3c0520448'
           core-version: '1.0.0-rc1+3c0520448'
       - name: Install the exact public MoonCakes package and run a native consumer
         run: python3 tests/published_consumer.py "${TAG#v}"
+
+  install-windows:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - uses: actions/setup-node@v4
+        if: hashFiles('tests/windows_package.py') != ''
+        with:
+          node-version: 24
+      - name: Download the public Windows checker and CLI, verify digests, and run both
+        if: hashFiles('tests/windows_package.py') != ''
+        shell: pwsh
+        run: |
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'Unexpected release tag' }
+          $base = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:TAG"
+          $folder = New-Item -ItemType Directory -Force _build/download
+          $manifest = Join-Path $folder.FullName 'SHA256SUMS'
+          Invoke-WebRequest "$base/SHA256SUMS" -OutFile $manifest
+          foreach ($name in 'steimcheck-windows-x86_64.zip','steimpack.cjs') {
+            $file = Join-Path $folder.FullName $name
+            Invoke-WebRequest "$base/$name" -OutFile $file
+            $hex = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            if (@(Get-Content $manifest | Where-Object { $_ -ceq "$hex  $name" }).Count -ne 1) { throw "Digest mismatch: $name" }
+          }
+          python tests/windows_package.py _build/download/steimcheck-windows-x86_64.zip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/released_numeric.py --cli _build/download/steimpack.cjs
