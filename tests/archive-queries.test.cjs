@@ -170,6 +170,10 @@ test('a one-sample legacy window honors the microsecond correction and verifies 
   assert.deepEqual(await cli(['select', ...bounds], [legacy]), legacy);
   legacy[legacy.readUInt16BE(44) + 11] ^= 1; // Damage Xn while keeping the header and first sample intact.
   await assert.rejects(cli(['decode', ...bounds], [legacy]), /byte 0:.*Xn/i);
+  for (const format of ['f64le', 'csv']) {
+    await assert.rejects(cli(['decode', '--format', format, ...bounds], [legacy]), /byte 0:.*Xn/i);
+  }
+  await assert.rejects(cli(['repack', '--encoding=preserve'], [legacy]), /byte 0:.*Xn/i);
   assert.deepEqual(await cli(['select', ...bounds], [legacy]), legacy);
   assert.equal((await cli(['decode', '--until=2010-02-27T06:30:00.019538Z'], [legacy])).length, 0);
 });
@@ -221,8 +225,15 @@ test('unselected corrupt records still fail with the input offset and roll back 
   t.after(() => rm(dir, { recursive: true, force: true }));
   const dest = path.join(dir, 'previous');
   await writeFile(dest, 'keep me');
-  for (const args of [['select'], ['select', '--sid', east], ['availability', '--sid', east], ['select', '--until', utc('01')], ['decode', '--until', utc('01')]]) {
+  for (const args of [['select'], ['select', '--sid', east], ['availability', '--sid', east], ['select', '--until', utc('01')],
+    ['decode', '--until', utc('01')], ['decode', '--format=f64le', '--sid', east], ['decode', '--format=csv', '--sid', east],
+    ['repack', '--encoding=preserve', '--sid', east]]) {
     await assert.rejects(cli([...args, '-o', dest], [first, bad]), crcAtOffset);
+    assert.equal(await readFile(dest, 'utf8'), 'keep me');
+  }
+  const opaque = record(east, 2, [], { encoding: 100, count: 2, payload: Buffer.of(7, 9) });
+  for (const args of [['decode', '--format=f64le'], ['decode', '--format=csv'], ['repack', '--encoding=preserve']]) {
+    await assert.rejects(cli([...args, '-o', dest], [first, opaque]), new RegExp(`byte ${first.length}:.*encoding 100`, 'i'));
     assert.equal(await readFile(dest, 'utf8'), 'keep me');
   }
   for (const command of ['select', 'availability']) {
