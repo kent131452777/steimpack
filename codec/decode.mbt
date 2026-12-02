@@ -12,6 +12,24 @@ fn read_word(data : Bytes, offset : Int32, little : Bool) -> Int32 {
 }
 
 ///|
+// Byte differences stay in acquisition order. Steim-1 stores each halfword
+// individually in the declared byte order. Other modes pack a single integer.
+fn packed_word(
+  encoding : Encoding,
+  data : Bytes,
+  offset : Int32,
+  control : Int32,
+  little : Bool,
+) -> Int32 {
+  let word = read_word(data, offset, little && control != 1)
+  if little && encoding is Steim1 && control == 2 {
+    (word << 16) | ((word >> 16) & 0xffff)
+  } else {
+    word
+  }
+}
+
+///|
 /// Decode one record's consecutive 64-byte frames. Set `little_endian` for
 /// legacy miniSEED 2 payloads declared little-endian in blockette 1000.
 /// The sample count includes X0. The corresponding packed d0 links records
@@ -26,7 +44,7 @@ pub fn decode(
   sample_count : Int32,
   little_endian~ : Bool = false,
 ) -> Array[Int32] raise CodecError {
-  integrate(encoding, payload, sample_count, 0, sample_count, little_endian)
+  integrate(encoding, payload, sample_count, 0, sample_count, little_endian).0
 }
 
 ///|
@@ -57,7 +75,7 @@ pub fn decode_range(
     validate_sample_count(sample_count)
     raise InvalidSampleRange(start, end, sample_count)
   }
-  integrate(encoding, payload, sample_count, start, end, little_endian)
+  integrate(encoding, payload, sample_count, start, end, little_endian).0
 }
 
 ///|
@@ -68,6 +86,8 @@ fn validate_sample_count(count : Int32) -> Unit raise CodecError {
 }
 
 ///|
+// Also return the byte offset of the last consumed packed word. This bounds
+// byte-order conversion even if unused frames contain stale controls.
 fn integrate(
   encoding : Encoding,
   payload : Bytes,
@@ -75,13 +95,13 @@ fn integrate(
   start : Int32,
   end : Int32,
   little_endian : Bool,
-) -> Array[Int32] raise CodecError {
+) -> (Array[Int32], Int32) raise CodecError {
   validate_sample_count(sample_count)
   if payload.length() % 64 != 0 || (sample_count > 0 && payload.is_empty()) {
     raise InvalidPayloadLength(payload.length())
   }
   if sample_count == 0 {
-    return []
+    return ([], 0)
   }
   let frames = payload.length() / 64
   let max_lanes = if encoding is Steim1 { 4 } else { 7 }
@@ -105,18 +125,8 @@ fn integrate(
       if code == 0 {
         continue
       }
-      // The four byte differences retain their physical order. In Steim-1
-      // the two 16-bit integers are individually byte-swapped as well.
-      let raw = read_word(
-        payload,
-        offset + slot * 4,
-        little_endian && code != 1,
-      )
-      let word = if little_endian && encoding is Steim1 && code == 2 {
-        (raw << 16) | ((raw >> 16) & 0xffff)
-      } else {
-        raw
-      }
+      let at = offset + slot * 4
+      let word = packed_word(encoding, payload, at, code, little_endian)
       let dnib = (word >> 30) & 3
       let (lanes, width) = match (encoding, code, dnib) {
         (_, 1, _) => (4, 8)
@@ -145,7 +155,7 @@ fn integrate(
           if current != reverse {
             raise ReverseConstantMismatch(reverse, current)
           }
-          return samples
+          return (samples, at)
         }
       }
     }

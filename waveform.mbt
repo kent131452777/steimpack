@@ -50,6 +50,37 @@ priv enum SampleLayout {
 }
 
 ///|
+fn check_pcm_extent(
+  record : @mseed.Record,
+  size : Int32,
+  kind : String,
+) -> Unit raise WaveformError {
+  let count = record.sample_count
+  let length = record.payload.length()
+  guard count >= 0 &&
+    count <= length / size &&
+    (record.version == 2 || count * size == length) else {
+    raise InvalidWaveform(
+      "\{kind} payload length disagrees with the declared sample count",
+    )
+  }
+}
+
+///|
+fn check_sample_range(
+  start : Int32,
+  end : Int32,
+  count : Int32,
+) -> Unit raise WaveformError {
+  guard start >= 0 && start <= end && end <= count else {
+    let error : @codec.SampleRangeError = @codec.InvalidSampleRange(
+      start, end, count,
+    )
+    raise InvalidWaveform(Show::to_string(error))
+  }
+}
+
+///|
 fn sample_layout(record : @mseed.Record) -> SampleLayout raise WaveformError {
   if record.sample_count == 0 {
     guard record.payload.is_empty() else {
@@ -67,15 +98,7 @@ fn sample_layout(record : @mseed.Record) -> SampleLayout raise WaveformError {
   match record.encoding {
     1 | 3 => {
       let size = if record.encoding == 1 { 2 } else { 4 }
-      let count = record.sample_count
-      let length = record.payload.length()
-      guard count >= 0 &&
-        count <= length / size &&
-        (record.version == 2 || count * size == length) else {
-        raise InvalidWaveform(
-          "integer payload length disagrees with the declared sample count",
-        )
-      }
+      check_pcm_extent(record, size, "integer")
       Pcm(size)
     }
     10 => Steim(@codec.Steim1)
@@ -112,14 +135,7 @@ pub fn samples_range(
         e => raise InvalidWaveform(e.to_string())
       }
     layout => {
-      guard start >= 0 && start <= end && end <= record.sample_count else {
-        let error : @codec.SampleRangeError = @codec.InvalidSampleRange(
-          start,
-          end,
-          record.sample_count,
-        )
-        raise InvalidWaveform(Show::to_string(error))
-      }
+      check_sample_range(start, end, record.sample_count)
       if layout is Pcm(size) {
         pcm(record.payload, start, end, size, record.little_endian)
       } else {
@@ -130,9 +146,12 @@ pub fn samples_range(
 }
 
 ///|
-/// Check an integer waveform without storing decoded samples. PCM is checked
-/// against its declared count. Steim differences are integrated through Xn.
+/// Check a numeric waveform without storing decoded samples. Integer and float
+/// PCM are checked against the declared count. Steim is integrated through Xn.
 pub fn verify_samples(record : @mseed.Record) -> Unit raise WaveformError {
+  if float_pcm_width(record) is Some(_) {
+    return
+  }
   if sample_layout(record) is Steim(format) {
     @codec.verify(
       format,

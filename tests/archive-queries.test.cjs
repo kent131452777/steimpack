@@ -63,6 +63,47 @@ function lines(bytes) {
   return bytes.length ? bytes.toString().trimEnd().split('\n').map(line => JSON.parse(line)) : [];
 }
 
+test('extended decode preserves float64 bits, widens integers and rejects implicit rounding', async () => {
+  const bits = Buffer.alloc(24);
+  [0x8000000000000000n, 0x7ff8000000012345n, 0x0000000000000001n].forEach((word, i) => bits.writeBigUInt64LE(word, i * 8));
+  const floating = record(east, 2, [], { encoding: 5, count: 3, payload: bits });
+  const pcmRecord = record(north, 0, [-2147483648, 2147483647]);
+  assert.deepEqual(await cli(['decode', '--format', 'f64le'], [floating]), bits);
+  const mixed = await cli(['decode', '--format=f64le', '--until', utc('04')], [pcmRecord, floating]);
+  assert.deepEqual([mixed.readDoubleLE(0), mixed.readDoubleLE(8)], [-2147483648, 2147483647]);
+  assert.deepEqual(mixed.subarray(16), bits.subarray(0, 16));
+  assert.deepEqual(await cli(['decode', '--format=i32le'], [pcmRecord]), pcm([-2147483648, 2147483647]));
+  await assert.rejects(cli(['decode'], [floating]), /encoding|integer/i);
+  await assert.rejects(cli(['decode', '--format=f32le']), /--format/);
+});
+
+test('CSV exports source IDs and absolute nanosecond timestamps across leap labels and quoted fields', async () => {
+  const sid = 'laboratory,"sensor"';
+  const bits = Buffer.alloc(32);
+  [-0, Infinity, -Infinity, NaN].forEach((v, i) => bits.writeDoubleLE(v, i * 8));
+  const leap = record(sid, 60, [], { nanos: 750000000, rate: 4, encoding: 5, count: 4, payload: bits });
+  const head = 'source_id,time_utc,value\r\n';
+  const expected = head + [
+    '"laboratory,""sensor""",2024-01-01T00:00:60.750000000Z,-0',
+    '"laboratory,""sensor""",2024-01-01T00:01:00.000000000Z,Infinity',
+    '"laboratory,""sensor""",2024-01-01T00:01:00.250000000Z,-Infinity',
+    '"laboratory,""sensor""",2024-01-01T00:01:00.500000000Z,NaN',
+  ].join('\r\n') + '\r\n';
+  assert.equal((await cli(['decode', '--format=csv'], [leap])).toString(), expected);
+  assert.equal((await cli(['decode', '--format=csv', '--sid', north], [leap])).toString(), head);
+  assert.equal((await cli(['decode', '--format=csv'], [record(east, 0, [5], { rate: 0 })])).toString(), head + east + ',2024-01-01T00:00:00.000000000Z,5\r\n');
+  await assert.rejects(cli(['decode', '--format=csv'], [record(east, 0, [1, 2], { rate: 0 })]), /byte 0:.*rate/i);
+});
+
+test('preserving encoding is an exact one-record migration and rejects incompatible options', async () => {
+  const bits = Buffer.from('000080ff0100a07f', 'hex');
+  const fp = record(east, 0, [], { encoding: 4, count: 2, payload: bits, extra: '{  "x":1 }' });
+  assert.deepEqual(await cli(['repack', '--encoding=preserve'], [fp]), fp);
+  await assert.rejects(cli(['repack', '--encoding=preserve', '--frames=63']), /--frames/);
+  await assert.rejects(cli(['encode', '--sid', east, '--start', utc('00'), '--rate=1', '--encoding=preserve']), /--encoding/);
+  await assert.rejects(cli(['repack', '--format=csv']), /--format/);
+});
+
 test('select streams original legacy, opaque and metadata records with exact source matching', async () => {
   const legacy = Buffer.from((await readFile(path.join(__dirname, 'data', 'station.mseed'))).subarray(0, 512));
   legacy.writeUInt16BE(4242, 56); // Unmapped legacy timing blockette.
@@ -129,6 +170,10 @@ test('a one-sample legacy window honors the microsecond correction and verifies 
   assert.deepEqual(await cli(['select', ...bounds], [legacy]), legacy);
   legacy[legacy.readUInt16BE(44) + 11] ^= 1; // Damage Xn while keeping the header and first sample intact.
   await assert.rejects(cli(['decode', ...bounds], [legacy]), /byte 0:.*Xn/i);
+  for (const format of ['f64le', 'csv']) {
+    await assert.rejects(cli(['decode', '--format', format, ...bounds], [legacy]), /byte 0:.*Xn/i);
+  }
+  await assert.rejects(cli(['repack', '--encoding=preserve'], [legacy]), /byte 0:.*Xn/i);
   assert.deepEqual(await cli(['select', ...bounds], [legacy]), legacy);
   assert.equal((await cli(['decode', '--until=2010-02-27T06:30:00.019538Z'], [legacy])).length, 0);
 });
@@ -180,8 +225,15 @@ test('unselected corrupt records still fail with the input offset and roll back 
   t.after(() => rm(dir, { recursive: true, force: true }));
   const dest = path.join(dir, 'previous');
   await writeFile(dest, 'keep me');
-  for (const args of [['select'], ['select', '--sid', east], ['availability', '--sid', east], ['select', '--until', utc('01')], ['decode', '--until', utc('01')]]) {
+  for (const args of [['select'], ['select', '--sid', east], ['availability', '--sid', east], ['select', '--until', utc('01')],
+    ['decode', '--until', utc('01')], ['decode', '--format=f64le', '--sid', east], ['decode', '--format=csv', '--sid', east],
+    ['repack', '--encoding=preserve', '--sid', east]]) {
     await assert.rejects(cli([...args, '-o', dest], [first, bad]), crcAtOffset);
+    assert.equal(await readFile(dest, 'utf8'), 'keep me');
+  }
+  const opaque = record(east, 2, [], { encoding: 100, count: 2, payload: Buffer.of(7, 9) });
+  for (const args of [['decode', '--format=f64le'], ['decode', '--format=csv'], ['repack', '--encoding=preserve']]) {
+    await assert.rejects(cli([...args, '-o', dest], [first, opaque]), new RegExp(`byte ${first.length}:.*encoding 100`, 'i'));
     assert.equal(await readFile(dest, 'utf8'), 'keep me');
   }
   for (const command of ['select', 'availability']) {

@@ -9,6 +9,7 @@ from math import isclose
 from pathlib import Path
 from random import Random
 import struct
+import subprocess
 
 import numpy as np
 from pymseed import MS3Record, sample_time, timestr2nstime
@@ -187,8 +188,16 @@ def check_large_window(binary):
     args = ["--from", iso(start + point * 50_000_000), "--until", iso(start + (point + 3) * 50_000_000)]
     result = cli(binary, "decode", *args, data=record)
     assert result == struct.pack("<3i", point, point + 1, point + 2)
+    cut = struct.pack("<3d", point, point + 1, point + 2)
+    csv = "source_id,time_utc,value\r\n" + "".join(
+        f"FDSN:XX_RAMP__B_H_Z,{iso(start + i * 50_000_000)},{i}\r\n" for i in range(point, point + 3))
+    for fmt, expected in (("f64le", cut), ("csv", csv.encode("ascii"))):
+        child = subprocess.run(["node", "--max-old-space-size=32", binary, "decode", f"--format={fmt}", *args],
+                               input=record, capture_output=True, check=True, timeout=60)
+        assert child.stdout == expected, fmt
     return {"inputSamples": SAMPLE_COUNT, "inputBytes": len(record), "selectedSamples": 3,
-            "pcmSha256": sha256(result).hexdigest()}
+            "pcmSha256": sha256(result).hexdigest(), "f64leSha256": sha256(cut).hexdigest(),
+            "csvSha256": sha256(csv.encode("ascii")).hexdigest()}
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ import unittest
 
 
 STATION = Path(__file__).with_name("data") / "station.mseed"
-PROGRAM = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else None
+PROGRAM = None
 
 
 def mseed3(encoding=0, count=0, payload=b"", rate=0.0):
@@ -135,6 +135,18 @@ class NativeCheck(unittest.TestCase):
         for args in ([], ["--headers-only"]):
             self.failure(invoke(*args, data=good + bad_crc), len(good), r"CRC")
 
+    def test_float_waveforms_check_declared_extents(self):
+        single = mseed3(4, 2, struct.pack("<II", 0x80000000, 0x7fc01234), 20.0)
+        double = mseed3(5, 2, struct.pack("<dd", -3.25, float("inf")), 1.0)
+        archive = single + double
+        self.summary(invoke(data=archive), 2, 4, len(archive))
+        for encoding, width in [(4, 4), (5, 8)]:
+            for length in [2 * width - 1, 2 * width + 1]:
+                with self.subTest(encoding=encoding, length=length):
+                    bad = mseed3(encoding, 2, bytes(length), 1.0)
+                    self.failure(invoke(data=archive + bad), len(archive), r"payload|sample count")
+                    self.summary(invoke("--headers-only", data=bad), 1, 2, len(bad), "headers")
+
     def test_opaque_payloads_and_64_bit_totals(self):
         opaque = mseed3(200, 0x7fffffff, b"opaque", 1.0)
         unknown_count = mseed3(0, 0, b"annotation")
@@ -208,4 +220,5 @@ class NativeCheck(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    PROGRAM = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else None
     unittest.main()

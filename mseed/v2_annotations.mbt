@@ -175,6 +175,7 @@ fn add_legacy_annotations(
     return unmapped
   }
   let detections = []
+  let calibrations = []
   let exceptions = []
   let mut clock_model = ""
   for entry in layout.other_blockettes {
@@ -183,6 +184,11 @@ fn add_legacy_annotations(
       200 | 201 =>
         match event_detection(data, at, kind, layout.header_little, header) {
           Some(value) => detections.push(value)
+          None => unmapped.push(kind)
+        }
+      300 | 310 | 320 | 390 | 395 =>
+        match calibration_entry(data, at, kind, layout.header_little, header) {
+          Some(value) => calibrations.push(value)
           None => unmapped.push(kind)
         }
       500 =>
@@ -202,6 +208,9 @@ fn add_legacy_annotations(
   }
   if !detections.is_empty() {
     event["Detection"] = Json::array(detections)
+  }
+  if !calibrations.is_empty() {
+    fdsn["Calibration"] = Json::object({ "Sequence": Json::array(calibrations) })
   }
   if !exceptions.is_empty() {
     time["Exception"] = Json::array(exceptions)

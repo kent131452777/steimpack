@@ -8,6 +8,8 @@ pub fn decode_range(Encoding, Bytes, Int32, Int32, Int32, little_endian? : Bool)
 
 pub fn encode(Encoding, ArrayView[Int32], max_frames~ : Int32) -> (Bytes, Int32) raise CodecError
 
+pub fn to_big_endian(Encoding, Bytes, Int32, little_endian? : Bool) -> Bytes raise CodecError
+
 pub fn verify(Encoding, Bytes, Int32, little_endian? : Bool) -> Unit raise CodecError
 
 // Errors

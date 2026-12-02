@@ -16,7 +16,7 @@ const HELP = `Usage: steimpack COMMAND [INPUT [OUTPUT]] [options]
   timeline      Print per-source gaps, overlaps, rate changes and unassessed records as JSON Lines
   availability  Print final per-source time spans as JSON Lines
   select        Copy complete matching miniSEED records byte-for-byte in input order
-  decode        Write matching signed little-endian 32-bit samples in input record order
+  decode        Export matching samples as i32le, f64le or timestamped CSV
   encode        Encode signed little-endian 32-bit samples as miniSEED 3
   repack        Convert each input record to one or more miniSEED 3 records
 
@@ -26,7 +26,8 @@ const HELP = `Usage: steimpack COMMAND [INPUT [OUTPUT]] [options]
   --from TIMESTAMP      Inclusive UTC sample time for select and decode (same format as --start)
   --until TIMESTAMP     Exclusive UTC sample time for select and decode (same format as --start)
   --rate HZ             Positive sample rate for encode
-  --encoding FORMAT     steim1 or steim2 for encode and repack (default steim2)
+  --format FORMAT       Decode output: i32le (default), f64le or csv
+  --encoding FORMAT     steim1 or steim2 (default), or preserve for one-to-one numeric repacking
   --frames N            Maximum 64-byte frames per output record, 1..65536 (default 63)
   --tolerance-ns N      Ignore timeline deviations or bridge availability gaps up to N ns (default 0)
   -h, --help            Show this help
@@ -38,8 +39,10 @@ Timeline compares records in input order within each source. Each event includes
 and input byte offset. The last line summarizes the selected records.
 Availability merges coverage after the last record and sorts spans by source ID and start. Each span
 reports coveredNs and bridgedNs as decimal strings. A summary follows the final span.
-Repack preserves source record boundaries. On splits, FDSN.Sequence stays on the first
-fragment and FDSN.DataQuality and FDSN.Time.Quality follow each fragment. Other extra
+CSV columns are source_id,time_utc,value. Floating-point inputs work with f64le and csv.
+Repack with --encoding preserve keeps the waveform encoding and record boundaries. On Steim
+recompression, FDSN.Sequence stays on the first fragment. FDSN.DataQuality and FDSN.Time.Quality
+follow each fragment. Other extra
 headers require a single output record. Unmapped legacy blockettes prevent repacking.
 `;
 
@@ -84,8 +87,9 @@ function optionsFor(argv, core) {
   };
   if (command === 'encode' || command === 'repack') {
     options.encoding = { type: 'string', default: 'steim2' };
-    options.frames = { type: 'string', default: '63' };
+    options.frames = { type: 'string' };
   }
+  if (command === 'decode') options.format = { type: 'string', default: 'i32le' };
   if (command === 'encode') {
     for (const key of ['start', 'rate']) options[key] = { type: 'string' };
   }
@@ -103,8 +107,12 @@ function optionsFor(argv, core) {
     throw new Error('--sid requires 1 to 255 printable ASCII bytes');
   }
   if (command !== 'encode' && sourceIds.length) parsed.sourceIds = new Set(sourceIds);
-  // Without an ID filter, select validates even an unbounded raw copy through the window reader.
-  if (values.from || values.until || (command === 'select' && !parsed.sourceIds)) {
+  if (command === 'decode') {
+    if (!['i32le', 'f64le', 'csv'].includes(values.format)) throw new Error('--format must be i32le, f64le or csv');
+    parsed.format = values.format;
+  }
+  if (values.from || values.until || (command === 'select' && !parsed.sourceIds) ||
+      (command === 'decode' && parsed.format !== 'i32le')) {
     const bound = key => {
       if (!values[key]) return '';
       if (values[key].length !== 1) throw new Error(`--${key} specified more than once`);
@@ -125,11 +133,17 @@ function optionsFor(argv, core) {
       throw new Error('--tolerance-ns requires a nonnegative safe integer');
     }
   }
-  if (values.encoding !== undefined) {
-    if (values.encoding !== 'steim1' && values.encoding !== 'steim2') throw new Error('--encoding must be steim1 or steim2');
+  if (command === 'repack' && values.encoding === 'preserve') {
+    if (values.frames !== undefined) throw new Error('--frames cannot change record boundaries with --encoding preserve');
+    parsed.preserve = true;
+  } else if (values.encoding !== undefined) {
+    if (values.encoding !== 'steim1' && values.encoding !== 'steim2') {
+      throw new Error(command === 'repack' ? '--encoding must be steim1, steim2 or preserve' : '--encoding must be steim1 or steim2');
+    }
     parsed.encoding = values.encoding === 'steim1' ? 10 : 11;
-    parsed.frames = Number(values.frames);
-    if (!/^\d+$/.test(values.frames) || parsed.frames < 1 || parsed.frames > 65536) throw new Error('--frames must be an integer from 1 to 65536');
+    const frames = values.frames ?? '63';
+    parsed.frames = Number(frames);
+    if (!/^\d+$/.test(frames) || parsed.frames < 1 || parsed.frames > 65536) throw new Error('--frames must be an integer from 1 to 65536');
   }
   if (command === 'encode') {
     const start = parseStart(values.start, '--start');
@@ -338,7 +352,7 @@ async function* availability(records, toleranceNs, core) {
 
 async function* convert(input, options, core) {
   let records = readRecords(input, core.recordLength);
-  if (options.sourceIds || options.command === 'inspect' || options.command === 'repack') {
+  if (options.sourceIds || options.command === 'inspect' || (options.command === 'repack' && !options.preserve)) {
     records = recordsWithHeaders(records, options.sourceIds, core);
   }
   if (options.command === 'timeline') {
@@ -349,6 +363,7 @@ async function* convert(input, options, core) {
     yield* availability(records, options.toleranceNs, core);
     return;
   }
+  if (options.format === 'csv') yield 'source_id,time_utc,value\r\n';
   for await (const { bytes, offset, base, header } of records) {
     try {
       if (options.command === 'select') {
@@ -356,12 +371,23 @@ async function* convert(input, options, core) {
         continue;
       }
       if (options.command === 'decode') {
-        const samples = options.window ? core.windowSamples(options.window, bytes) : core.unpack(bytes);
-        yield* samplesToLE(samples);
+        if (options.format === 'csv') {
+          const cursor = core.csvRows(options.window, bytes);
+          for (let chunk = core.csvNext(cursor); chunk; chunk = core.csvNext(cursor)) yield chunk;
+        } else if (options.format === 'f64le') {
+          yield core.float64Samples(options.window, bytes);
+        } else {
+          const samples = options.window ? core.windowSamples(options.window, bytes) : core.unpack(bytes);
+          yield* samplesToLE(samples);
+        }
         continue;
       }
       if (options.command === 'inspect') {
         yield `${JSON.stringify({ offset, length: bytes.length, start: formatStart(header), ...header })}\n`;
+        continue;
+      }
+      if (options.preserve) {
+        yield core.migrateRecord(bytes);
         continue;
       }
       if (header.unmappedBlockettes?.length) throw new Error(`unmapped miniSEED 2 blockettes: ${header.unmappedBlockettes.join(', ')}`);

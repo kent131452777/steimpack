@@ -28,6 +28,12 @@ fn exercise() -> Unit raise {
   let record = @mseed.parse(bytes)
   @wave.verify_samples(record)
   guard count == 3 && @wave.samples(record) == input else { abort("wrong waveform") }
+  let ieee = @mseed.make_v3(header, 4, 2, b"\\x00\\x00\\xa0\\xbf\\x00\\x00\\x00\\x80")
+  let floating = @mseed.parse(ieee)
+  @wave.verify_samples(floating)
+  guard @wave.samples_f64(floating)[0] == -1.25 &&
+    @wave.samples_f64_range(floating, 1, 2)[0].reinterpret_as_uint64() == 0x8000000000000000UL &&
+    @wave.migrate_record(floating) == ieee else { abort("floating point round trip") }
   let from = @wave.time_at(@wave.SampleTime::from_header(header), 20.0, 1L)
   let until = @wave.time_at(@wave.SampleTime::from_header(header), 20.0, 2L)
   let window = @wave.TimeWindow::new(from~, until~)

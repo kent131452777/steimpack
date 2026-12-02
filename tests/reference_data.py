@@ -43,6 +43,28 @@ ARCHIVE_FILES = {
 }
 
 
+OBSPY = "https://raw.githubusercontent.com/obspy/obspy/a629e8c021052904b6b8d62699d03f2a3721ae63/obspy/io/mseed/tests/data/"
+NUMERIC_FILES = {
+    "reference-testdata-float32.mseed2": ARCHIVE_FILES["reference-testdata-float32.mseed2"],
+    "reference-testdata-float64.mseed3": ARCHIVE_FILES["reference-testdata-float64.mseed3"],
+    **{name: (LIBMSEED + name, digest) for name, digest in {
+        "reference-testdata-float32.mseed3": "477afb828c39b62a4d22a84c618c84fd506f92a2f344a9d34caca954ae4e93ea",
+        "reference-testdata-float64.mseed2": "6f5910449d6f01252171617a660f1341420d980c2e6f0d67d80b8079abb4cdbd",
+        "reference-testdata-int16.mseed2": "0366e5ee72198527dc0f0bd163336260d6d330f259192f64418f67a20e1ca1c9",
+        "reference-testdata-int16.mseed3": "ba2b745c420cb4e649d170b5a1977a85729e3f8ef92bfbc01090e9de7efc764d",
+        "reference-testdata-int32.mseed2": "eada809cfd5b6c367b2392d7d8416353e9afc9ddd6a18b1343af6c7ca00e66a6",
+        "reference-testdata-int32.mseed3": "4ff46befee548d770e6fef4faab42633e26bc407735c7b86f0192558082a4960",
+    }.items()},
+    **{name: (OBSPY + name, digest) for name, digest in {
+        "blockette300.mseed": "22370645fc0536a7a08169b0573409c5a2bf0d2e005b022ace6438c5a475af9f",
+        "blockette310.mseed": "d27cf953c3588503f09885fe64a5f79274ce79c0315cd3ab32670cfa4accce08",
+        "blockette320.mseed": "52f6a242a787b2dd4369b8866fba2e032b9bda981bbaedb9d0a953d92bd33881",
+    }.items()},
+    **{name: source for name, source in FILES.items()
+       if name.endswith(".mseed2") or name in ("station.mseed", "cola.mseed")},
+}
+
+
 def acquire(cache: Path, files=FILES) -> Path:
     cache.mkdir(parents=True, exist_ok=True)
     for name, (url, digest) in files.items():

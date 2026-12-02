@@ -43,6 +43,13 @@ jobs:
           moon build cmd/steimcheck --target native --release --deny-warn --output-json > _build/native-build.jsonl
           exe="$(jq -er 'select(."$message_type" == "artifact" and .target_backend == "native") | .path' _build/native-build.jsonl)"
           python tests/native_check.py "$exe" -v
+          python tests/windows_package.py _build/steimcheck-windows-x86_64.zip --build-from "$exe"
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: steimcheck-windows-x86_64
+          path: _build/steimcheck-windows-x86_64.zip
+          if-no-files-found: error
       - run: moon run examples/records --target js --deny-warn
       - run: moon info --target js
       - run: git diff --exit-code -- "*.mbti"
@@ -61,6 +68,9 @@ jobs:
       - name: Compare UTC windows, final coverage and legacy annotations against libmseed
         shell: bash
         run: python tests/archive_queries.py > _build/archive-queries.json
+      - name: Cross-read numeric records and calibration metadata with libmseed and SimpleMSeed
+        shell: bash
+        run: python tests/numeric_pipeline.py > _build/numeric-migration.json
       - name: Verify one million samples per encoding
         shell: bash
         run: python tests/scale.py > _build/scale.json
@@ -72,4 +82,5 @@ jobs:
             _build/scale.json
             _build/stations.json
             _build/archive-queries.json
+            _build/numeric-migration.json
             dist/steimpack.cjs
